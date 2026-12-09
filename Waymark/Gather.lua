@@ -375,9 +375,23 @@ local function WhenSeen(t)
     return days .. " days ago"
 end
 
+local NodeGlass, glassFailed   -- (the glass: below, after the marks' colours)
+
 function BFIGatherPinMixin:OnEnter()
     local s = self.spot
     if not s then return end
+    if ns.OneLog and ns.OneLog() and ns.GlassTip then
+        ns.ShiftRefresh(self, function(p) p:OnEnter() end)
+        local ok, done = pcall(NodeGlass, self, s)
+        if ok and done then
+            if GameTooltip:IsShown() and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+            return
+        end
+        if not ok and not glassFailed then
+            glassFailed = true
+            ns.Log("The nodes' glass tooltip failed, using the game's:", tostring(done))
+        end
+    end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(s.names[1])
     local prof = PROFESSION[s.kind]
@@ -407,6 +421,7 @@ end
 
 function BFIGatherPinMixin:OnLeave()
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
 end
 -- the map wires a pin's mouse-over to these (see Pin.xml)
 BFIGatherPinMixin.OnMouseEnter = BFIGatherPinMixin.OnEnter
@@ -503,6 +518,59 @@ local function PaintMark(t, s, c)
     t:SetVertexColor(r, g, b, a)
 end
 
+-- The node's tooltip in the glass (One log on, OneLog.lua's ns.GlassTip; mockups/tooltips/other-tips-1.jpg, row
+-- 3, B): the node's own mark from the map before its name (its plant, its ore in its metal's colour, or GatherMate's
+-- icon where the map wears those), the skill at the right, red when yours is too low, faint when enough; "May be: ...",
+-- what you gathered here and the click only with Shift. The user, 5 Dec: "herbs/mine try icons", and "We really really
+-- dont want our tooltips larger than they have to be." True when it drew.
+function NodeGlass(pin, s)
+    local shift = IsShiftKeyDown()
+    local row = { text = s.names[1], c = "soft", at = "left" }
+    row.icon = function(tex)
+        if Cfg().look == "gathermate" and s.icon then
+            tex:SetTexture(s.icon)
+            tex:SetTexCoord(0, 1, 0, 1)
+            tex:SetVertexColor(1, 1, 1, 1)
+            return
+        end
+        tex:SetTexture(SHEET)
+        local own = ns.NodeMarkCells and ns.NodeMarkCells[s.names[1]]
+        if own then
+            Cell(tex, own)
+            tex:SetVertexColor(1, 1, 1, 1)
+            return
+        end
+        Glyph(tex, s.kind)
+        local col = SpotColor(s)
+        tex:SetVertexColor(col[1], col[2], col[3], 1)
+    end
+    local prof = PROFESSION[s.kind]
+    if prof then
+        local need = math.max(s.skill, 1)
+        local have = Skill(s.kind)
+        if s.skillUnknown then
+            row.right, row.rightC = prof, "faint"
+        else
+            row.right, row.rightC = prof .. " " .. need, (have and have >= need) and "faint" or "low"
+        end
+    end
+    local rows, more = { row }, {}
+    if #s.names > 1 then more[#more + 1] = { text = "May be: " .. table.concat(s.names, ", ", 2), c = "soft", at = "left", wrap = true } end
+    if s.seen > 0 then
+        local line = s.seen == 1 and "You gathered here once" or ("You gathered here " .. s.seen .. " times")
+        more[#more + 1] = { text = s.last and (line .. ", last " .. WhenSeen(s.last)) or line, c = "faint", at = "left" }
+    else
+        more[#more + 1] = { text = "You haven't gathered this node yet.", c = "faint", at = "left" }
+    end
+    for i, h in ipairs(ns.HintLines and ns.HintLines({ { "Right-click", "its menu" } }) or {}) do
+        more[#more + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil }
+    end
+    if shift then for _, r in ipairs(more) do rows[#rows + 1] = r end end
+    local map = pin.GetMap and pin:GetMap()
+    return ns.GlassTip(pin, { kind = "node", rows = rows, shift = not shift, map = map and map.GetMapID and map:GetMapID(),
+                              scale = ns.GlassTipScale and ns.GlassTipScale(pin) or 1, cost = "Hover: node tip" })
+end
+
 local function StepJob()
     local W, H = job.W, job.H
     local stop = math.min(job.i + PER_FRAME - 1, #job.list)
@@ -524,6 +592,7 @@ end
 local function DropHover()
     if hoverPin then
         if GameTooltip:IsOwned(hoverPin) then GameTooltip:Hide() end
+        if ns.GlassTipHide then ns.GlassTipHide(hoverPin) end
         pcall(map.RemoveAllPinsByTemplate, map, TEMPLATE)
         hoverPin, hoverSpot = nil, nil
     end

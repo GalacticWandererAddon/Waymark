@@ -297,6 +297,83 @@ saver:SetScript("OnEvent", function()
     if ns.db then ns.db.lastErrors = (#errors > 0) and errors or nil end
 end)
 
+-- What draws over a frame of ours, found, not reasoned (the user, 29 Nov, the sixth time: "Map art is still, laid
+-- over the frames corners after an undocking"; and "Still no zone title or buttons worldmap without hovering"): every
+-- shown frame in the map and the world map's window whose box holds a point just inside one of the frame's corners
+-- and that lies over it by strata or level; and the frame's own pieces (shown, alpha, art). Returns ok (nil: the
+-- frame not shown) and a line. /bfi check, and the dev copy's dock record after an undock (Dock.lua).
+local SN = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+function ns.OverFrame(target, skip)
+    local map = BattlefieldMapFrame
+    if not (map and target and target:IsVisible()) then return nil end
+    local ts, tl = SN[target:GetFrameStrata()] or 0, target:GetFrameLevel()
+    local function Name(f)
+        local n = f.GetDebugName and f:GetDebugName() or f:GetName()
+        if n and n ~= "" then return n end
+        for k, v in pairs(ns.debugFrames) do if v == f then return k end end
+        return tostring(f)
+    end
+    -- (the target and what is in it are never over it)
+    local mine = {}
+    local function Mine(f) mine[f] = true for _, c in ipairs({ f:GetChildren() }) do Mine(c) end end
+    Mine(target)
+    if skip then mine[skip] = true end
+    local over, seen, pts = {}, 0, {}
+    local l, t, r, b = target:GetLeft(), target:GetTop(), target:GetRight(), target:GetBottom()
+    if l and t and r and b then
+        local k, d = target:GetEffectiveScale(), math.min(6, (r - l) / 4, (t - b) / 4)
+        for _, p in ipairs({ { l + d, t - d }, { r - d, t - d }, { l + d, b + d }, { r - d, b + d } }) do
+            pts[#pts + 1] = { p[1] * k, p[2] * k }
+        end
+    end
+    local looked = {}
+    local function Walk(f, depth)
+        if depth > 12 or looked[f] or not f:IsVisible() then return end
+        looked[f] = true
+        seen = seen + 1
+        if not mine[f] then
+            local fs, fl = SN[f:GetFrameStrata()] or 0, f:GetFrameLevel()
+            if fs > ts or (fs == ts and fl >= tl) then
+                local fl2, ft, fr, fb = f:GetLeft(), f:GetTop(), f:GetRight(), f:GetBottom()
+                local k = f:GetEffectiveScale()
+                if fl2 and ft and fr and fb then
+                    for i, p in ipairs(pts) do
+                        if p[1] >= fl2 * k and p[1] <= fr * k and p[2] >= fb * k and p[2] <= ft * k then
+                            over[#over + 1] = string.format("%s %s %d (corner %d)", Name(f), f:GetFrameStrata(), fl, i)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        for _, c in ipairs({ f:GetChildren() }) do Walk(c, depth + 1) end
+    end
+    Walk(map, 0)
+    if ns.debugFrames.worldWindow then Walk(ns.debugFrames.worldWindow, 0) end
+    local shown, art, alpha = 0, nil, nil
+    for _, rg in ipairs({ target:GetRegions() }) do
+        if rg:IsShown() then
+            shown = shown + 1
+            art = art or (rg.GetTexture and rg:GetTexture())
+            alpha = alpha or rg:GetAlpha()
+        end
+    end
+    local sc = map.ScrollContainer
+    return #over == 0, string.format("%s %d, alpha %.2f (in all %.2f), %d pieces shown (first alpha %s), art %s; "
+        .. "map %s %d, scroll %s %d; over it: %s (%d frames looked at)",
+        target:GetFrameStrata(), tl, target:GetAlpha(), target.GetEffectiveAlpha and target:GetEffectiveAlpha() or -1,
+        shown, tostring(alpha), tostring(art), map:GetFrameStrata(), map:GetFrameLevel(),
+        sc and sc:GetFrameStrata() or "-", sc and sc:GetFrameLevel() or -1,
+        #over > 0 and table.concat(over, "; ", 1, math.min(#over, 8)) or "none", seen)
+end
+-- the frame set's corners (the frame inside the Lab's border)
+function ns.OverCorners()
+    local lab = ns.debugFrames and ns.debugFrames.labBorder
+    local corners = lab and select(1, lab:GetChildren())
+    if not (corners and corners:IsShown()) then return nil end
+    return ns.OverFrame(corners, lab)
+end
+
 -- Looking ----------------------------------------------------------------------
 
 -- a frame's place on screen, in screen pixels from the bottom-left
@@ -357,7 +434,9 @@ function ns.RunCheck(noReload)
             string.format("canvas %d, explored art %s, pins %s to %d", cl, tostring(explore), tostring(bottom), top))
         for _, name in ipairs({ "unexplored", "flash", "detail" }) do
             local f = ns.debugFrames[name]
-            if f then
+            -- (only a layer that is shown: a hidden one draws nothing. The check of 29 Nov failed on the close-up
+            -- detail hidden, alpha 0, with the map shut, its level from the continent's rule in Detail.lua PlaceHost)
+            if f and f:IsShown() then
                 Check(name .. " layer under the pins", not bottom or f:GetFrameLevel() < bottom,
                     "level " .. f:GetFrameLevel() .. ", lowest pin " .. tostring(bottom))
             end
@@ -365,14 +444,28 @@ function ns.RunCheck(noReload)
         Check("scroll area at a normal level", scroll and scroll:GetFrameLevel() <= map:GetFrameLevel() + 30,
             string.format("scroll %d, map %d", scroll and scroll:GetFrameLevel() or -1, map:GetFrameLevel()))
         -- our borders are in the map's strata with the art: over the scroll area by their level (Style.lua)
-        for _, name in ipairs({ "border", "labBorder" }) do
-            local f = ns.debugFrames[name]
+        -- (and the frame inside the Lab's border that holds the frame set's corners; a strata is compared as
+        -- higher, not only as other: a border a strata under the art passed before)
+        local SN = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+        local lab = ns.debugFrames.labBorder
+        local corners = lab and select(1, lab:GetChildren())
+        for _, name in ipairs({ "border", "labBorder", "labCorners" }) do
+            local f = name == "labCorners" and corners or ns.debugFrames[name]
             if f and f:IsShown() and scroll then
-                Check(name .. " over the map art", f:GetFrameLevel() > scroll:GetFrameLevel()
-                        or f:GetFrameStrata() ~= scroll:GetFrameStrata(),
+                local fs, ss = SN[f:GetFrameStrata()] or 0, SN[scroll:GetFrameStrata()] or 0
+                Check(name .. " over the map art", fs > ss or (fs == ss and f:GetFrameLevel() > scroll:GetFrameLevel()),
                     string.format("%s %s %d, scroll %s %d, game's border %s", name, f:GetFrameStrata(), f:GetFrameLevel(),
                         scroll:GetFrameStrata(), scroll:GetFrameLevel(), bf and (bf:GetFrameStrata() .. " " .. bf:GetFrameLevel()) or "none"))
             end
+        end
+
+        -- What draws over the frame set's corners, found, not reasoned (ns.OverCorners, below the file's top)
+        do
+            local ok, text = ns.OverCorners()
+            if ok ~= nil then Check("nothing of the map over the corners", ok, text) end
+            -- (the world map's bar: its zone's name and buttons)
+            ok, text = ns.OverFrame(ns.debugFrames.worldBar)
+            if ok ~= nil then Check("nothing over the world map's bar", ok, text) end
         end
 
         -- the gear and the toggle buttons
@@ -632,6 +725,10 @@ function ns.RunCheck(noReload)
             Check("how far things are, inside (info)", true, table.concat(near, "; "))
         end
         if ns.QuestDataInfo then Check("quest data", ns.QuestSource() ~= nil, ns.QuestDataInfo(map:GetMapID())) end
+        do   -- (a capital or its zone: each map's givers and the city's place, 2026-11-29)
+            local info = ns.CityGiversInfo and ns.CityGiversInfo(map:GetMapID())
+            if info then Check("city and zone givers (info)", true, info) end
+        end
         if ns.QuestGroundInfo then Check("quest ground (info)", true, ns.QuestGroundInfo()) end
         if ns.QuestTargetsInfo then Check("quests in the log, their places (info)", true, ns.QuestTargetsInfo(map:GetMapID())) end
         if ns.WildsInfo then Check("rares & chests (info)", true, ns.WildsInfo()) end
@@ -694,6 +791,7 @@ function ns.RunCheck(noReload)
 
     local costLine, costList = FrameCost()
     Check("frame cost (info)", true, costLine)
+    if ns.DangersInfo then Check("what kills here (info)", true, ns.DangersInfo()) end
     -- (each check starts the count over and the next one replaces diag: the last 10 lines kept)
     local costLog = ns.db.costLog or {}
     ns.db.costLog = costLog

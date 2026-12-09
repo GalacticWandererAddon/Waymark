@@ -165,14 +165,22 @@ function ns.PinGlow(pin, on)
     end
     if not g then
         g = pin:CreateTexture(nil, "BACKGROUND", nil, -8)
-        g:SetTexture(GLOW)
         g:SetBlendMode("ADD")
-        g:SetVertexColor(1, 0.8, 0.3, 0.75)
         g:SetPoint("CENTER")
         pin.bfiGlow = g
     end
+    -- (the Lab's quest marks on: the map's own warm light, soft and round, the painter's names' glow, not the minimap
+    -- button's yellow disc. The user, 29 Nov: "A glow is fine. Can we improve the glow?")
     local w, h = pin:GetSize()
-    g:SetSize(w * 2.2, h * 2.2)
+    if ns.ToldMapOn and ns.ToldMapOn("on") then
+        g:SetTexture((ns.MARKS_MEDIA or ns.LAB_MEDIA or (ns.MEDIA .. "Lab\\")) .. "GroundGlow")
+        g:SetVertexColor(1, 0.84, 0.5, 0.7)
+        g:SetSize(w * 2.6, h * 2.6)
+    else
+        g:SetTexture(GLOW)
+        g:SetVertexColor(1, 0.8, 0.3, 0.75)
+        g:SetSize(w * 2.2, h * 2.2)
+    end
     g:Show()
 end
 
@@ -336,7 +344,10 @@ function BFIQuestiePinMixin:OnAcquired(icon)
     -- pins are pooled across groups, so the drawing level is picked per use
     local isGiver = self.bfiGroup == "questie"
     if self.UseFrameLevelType then
-        local level = self.bfiGroup == "spots" and "PIN_FRAME_LEVEL_BFI_SPOTS" or "PIN_FRAME_LEVEL_BFI_QUESTIE"
+        -- (a giver's "!" under a turn-in's "?": one spot with both shows the hand-in, as a learned giver's pin does
+        -- ("a "?" wins", Learn.lua). The user, 8 Dec: "\"?\" completed quests are being put behind \"!\" available ones")
+        local level = self.bfiGroup == "spots" and "PIN_FRAME_LEVEL_BFI_SPOTS"
+            or isGiver and "PIN_FRAME_LEVEL_BFI_GIVERS" or "PIN_FRAME_LEVEL_BFI_QUESTIE"
         pcall(self.UseFrameLevelType, self, level)
         if self.ApplyFrameLevel then pcall(self.ApplyFrameLevel, self) end
     end
@@ -605,7 +616,8 @@ local function AddMore(id, withText)
         GameTooltip:AddLine(string.format("      %+d %s%s", top[2], top[1], rep[2] and "  and " .. (#rep - 1) .. " more" or ""),
             REP[1], REP[2], REP[3])
     end
-    if more.breadcrumbs and more.breadcrumbs[1] then AddLinked("From: ", more.breadcrumbs) end
+    -- (no "From:" a breadcrumb: it is no step you need. The user, 6 Dec, of Farsen's Watch's "From: A Visitor to Dun
+    -- Morogh": "\"pre-quest\" which is not actually a prequest, so why show it ... Need fix for all quests")
     if more.chain and more.chain[1] then AddLinked("Next: ", more.chain) end
 end
 
@@ -864,12 +876,496 @@ hooksecurefunc(GameTooltip, "SetOwner", ApplyTipScale)
 GameTooltip:HookScript("OnShow", ApplyTipScale)
 GameTooltip:HookScript("OnHide", Restore)
 
+-- The glass tip (One log on): the quest pins' and quest ground's tooltips in the log's look ------------------------------
+-- OneLog.lua's ns.GlassTip draws them, the same glass and code as the place's tip there. The user picked "a slice of
+-- the tracker" (mockups/tooltips/tooltips-2.jpg, its top row), 5 Dec, then: "Tooltip footprint is important and
+-- precious, we want to keep them tight and trim. Some details can hide behind shift mod if needed. Esp control tips."
+-- And of the plan: "More than 2 quest pins, ask goes behind shift. Rest i agree with." So:
+--   a quest's row: its ! (or ?, or the tick of its ground's colour), the level in its colour, the name calm, the xp at
+--   the right, faint; under it one faint line, what it asks ("Giver: ask" where several givers stand): your log's
+--   words, else the things it names (our data), else its text; the giver not said twice
+--   three quests or more: what they ask only with Shift
+--   several givers at one spot: a head, the place's name in spaced capitals and how many quests
+--   Shift: who gives it, its text, rep, the quests before and after, every click hint. SHIFT on the rule says so.
+-- Off (One log off, no Lab, or Questie's own tooltip chosen): the game's tooltip above, as it was.
+local GLASS_GOLD, GLASS_BLUE, GLASS_GREEN = { 1, 0.82, 0 }, { 0.3, 0.65, 1 }, "|cff5f9a5a"
+-- (the xp: a faint blue on a quest to take or still to do, a faint deep green on a turn-in that is ready. The user,
+-- 5 Dec: "faint blue exp coloring on the exp on available/uncomplete quests. faint deep green coloring for the exp
+-- given on quest turnin tooltip stays green.")
+local GLASS_XP = "|cff7e93b2"
+local GLASS_FAINT = "|cff857f75"   -- (the glass's faint ink, OneLog.lua's FAINT, for words at a row's right)
+local glassFailed
+local function GlassOn() return ns.GlassTip and ns.OneLog and ns.OneLog() and true or false end
+-- the glass's size: pins.tipScale over the small map, as the game's tooltip there (ApplyTipScale above)
+local function GlassScale(host)
+    if not OnTheMap(host) then return 1 end
+    return (ns.db and ns.db.pins and ns.db.pins.tipScale or 1) * ns.AddonScale()
+end
+ns.GlassTipScale = GlassScale   -- (the other map tips in the glass: Townsfolk.lua, Wilds.lua, Gather.lua)
+local function GlassLevel(id, level)
+    level = tonumber(level) or (ns.QuestLevelOf and tonumber(ns.QuestLevelOf(id))) or 0
+    local r, g, b = DifficultyColor(level)
+    if ns.OneLogLevelColour then r, g, b = ns.OneLogLevelColour(r, g, b) end
+    return level > 0 and level or nil, { r, g, b }
+end
+-- "550 xp", faint (a turn-in's in the calm green, or "Complete"), then the quest's tag and its kind's small icon
+-- (xpOnly: quest ground's and a spot's row, the xp alone)
+local function GlassRight(id, turnin, xpOnly)
+    local xp = ns.QuestXP and ns.QuestXP(id) or 0
+    local num = xp > 0 and ((FormatLargeNumber and FormatLargeNumber(xp) or xp) .. " xp") or nil
+    local ready = turnin and not (ns.ToldComplete and not ns.ToldComplete(id) and ns.ToldCarried and not ns.ToldCarried(id))
+    local out = ready and (GLASS_GREEN .. (num or "Complete") .. "|r") or (num and (GLASS_XP .. num .. "|r") or "")
+    if xpOnly then return out end
+    local word, tag
+    if ns.QuestKind then word, tag = ns.QuestKind(id) end
+    if tag then out = out .. (out ~= "" and "  " or "") .. (TAG_COLOR[tag] or TAG) .. tag .. "|r" end
+    local path = not turnin and word and KIND_ICON[word]
+    -- (14, was 12: at 12 they nearly pixelated. The user, 5 Dec: "Lets try a little nudge up in size?")
+    if path then out = out .. (out ~= "" and " " or "") .. "|T" .. path .. ":14:14|t" end
+    return out
+end
+-- what a quest asks, one line: in your log what is still to do (the log's words), else the data's objective text.
+-- Second: true when it is the quest's own text (Shift says it whole, not again under it)
+local function GlassAsk(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    local onIt = QL and QL.IsOnQuest and select(2, pcall(QL.IsOnQuest, id))
+    if onIt == true then
+        local parts = {}
+        local ok, list = pcall(ns.ToldObjectives or error, id, "pointer")
+        if ok and type(list) == "table" then
+            for _, o in ipairs(list) do
+                if not o[2] then parts[#parts + 1] = o[1] end
+            end
+        else
+            local ok2, asks = pcall(ns.QuestAsks or error, id)
+            for _, o in ipairs(ok2 and type(asks) == "table" and asks or {}) do
+                if type(o) == "table" and o.text and o.text ~= "" and not o.finished then parts[#parts + 1] = o.text end
+            end
+        end
+        if #parts > 0 then return table.concat(parts, ", "), false end
+    end
+    -- (not in your log: the things it names, from our data; the text only where it names none. The user, 5 Dec, of
+    -- "Gryan stoutmantle: Gryan stoutmantle wa....": "Quest objectives wording is bad, should maybe use the ask?")
+    local names = ns.QuestAskNames and ns.QuestAskNames(id)
+    if names then return table.concat(names, ", "), false end
+    local d = ns.QuestDetails and ns.QuestDetails(id) or {}
+    if type(d.text) == "string" and d.text ~= "" then return d.text, true end
+    return nil
+end
+-- the place a point of a map is in, for a crowd's head: the area there, else the map's name; on a continent (or the
+-- world), the zone the point is in. The user, 5 Dec: "it says 'eastern kingdom' when hovering multiple when in
+-- continent view, not the zone they are in"
+local function GlassPlace(mapID, x, y)
+    local name = mapID and x and y and ns.AreaNameAt and ns.AreaNameAt(mapID, x, y)
+    if name then return name end
+    local info = mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    local zoneType = Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
+    if info and x and y and (info.mapType or zoneType) < zoneType and C_Map.GetMapInfoAtPosition then
+        local ok, z = pcall(C_Map.GetMapInfoAtPosition, mapID, x, y)
+        if ok and z and z.mapID ~= mapID and z.name and z.name ~= "" then return z.name end
+    end
+    return info and info.name or (GetZoneText and GetZoneText()) or ""
+end
+-- Shift's extras for one quest, as the game's tooltip has them (AddMore): rows for the glass
+local function GlassMore(id, withText, out)
+    local more = ns.QuestMore and ns.QuestMore(id) or {}
+    if more.dungeon then out[#out + 1] = { text = "Instance: " .. more.dungeon, c = "faint" } end
+    local text = withText and (ns.QuestDetails(id) or {}).text
+    if text and text ~= "" then out[#out + 1] = { text = text, c = "soft", wrap = true } end
+    local rep = more.rep and more.rep[1] and more.rep
+    local said
+    if rep and #rep > 2 then
+        local SIDES = { Alliance = { Darnassus = 1, Stormwind = 1, Ironforge = 1, ["Gnomeregan Exiles"] = 1, Alliance = 1, Exodar = 1 },
+                        Horde = { Orgrimmar = 1, ["Thunder Bluff"] = 1, Undercity = 1, ["Darkspear Trolls"] = 1, Horde = 1, Silvermoon = 1 } }
+        for side, names in pairs(SIDES) do
+            local all = true
+            for _, e in ipairs(rep) do
+                if e[2] ~= rep[1][2] or not names[e[1]] then all = false end
+            end
+            if all and not said then said = string.format("%+d %s", rep[1][2], side) end
+        end
+    end
+    if rep and not said then
+        local top = rep[1]
+        for _, e in ipairs(rep) do
+            if e[2] > top[2] then top = e end
+        end
+        said = string.format("%+d %s%s", top[2], top[1], rep[2] and "  and " .. (#rep - 1) .. " more" or "")
+    end
+    if said then out[#out + 1] = { text = said, c = REP } end
+    -- (no "From:" a breadcrumb, as in the game's tooltip above: the user, 6 Dec, "not actually a prequest, so why show it")
+    for _, k in ipairs({ { "Next: ", more.chain } }) do
+        local list = k[2]
+        if list and list[1] then
+            local _, _, _, _, title = QuestLine(list[1])
+            local lvl, c = GlassLevel(list[1])
+            local more2 = list[2] and "  +" .. (#list - 1) or ""
+            if k[1] == "Next: " then
+                -- ("Next:" faint, the level in its colour, the name golden. The user, 5 Dec: "Same with on 'next' when
+                -- holding shift. Golden and level in the color added instead?")
+                local hex = string.format("|cff%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255)
+                out[#out + 1] = { text = GLASS_FAINT .. "Next:|r " .. (lvl and (hex .. lvl .. "|r ") or "") .. "|cffffd100" .. title .. "|r" .. more2, c = "faint" }
+            else
+                out[#out + 1] = { text = k[1] .. title .. more2, c = c }
+            end
+        end
+    end
+end
+-- the giver's name as a row may say it: nil for one named as its quest (a poster, a thing: its name is the quest's)
+local function GlassGiver(n)
+    local name = n.name
+    if not name or name == "?" or name == "" then return nil end
+    for _, q in ipairs(n.quests) do
+        local _, _, _, _, title = QuestLine(q.id, q.title, q.level)
+        if name == title or name == q.title then return nil end
+    end
+    return name
+end
+-- ns.QuestSpotLines' rows (objective spots, quest ground) as the glass's: a quest's row with its ground's tick, then
+-- each thing it asks here with its count; what drops an item only with Shift. many: what they ask only with Shift.
+-- Returns true when Shift would add something.
+local function GlassSpotRows(rows, cols, shift, many, out)
+    local hidden = false
+    local byQuest, order = {}, {}
+    for _, row in ipairs(rows) do
+        local q, part = row.quest, row.part
+        local e = byQuest[q]
+        if not e then
+            e = { q = q, list = {}, items = {}, seen = {} }
+            byQuest[q], order[#order + 1] = e, q
+        end
+        local have, need = (part.text or ""):match("(%d+)%s*/%s*(%d+)")
+        have, need = tonumber(have), tonumber(need)
+        local function Counted(name)
+            if need and need >= 2 then
+                -- ("pointer": the map's tooltip, so how many of how many, "8/15", as the quest's own rows above write it
+                -- (GlassQuestRows' ns.ToldObjectives). Without it the "8" stood alone; the user, 7 Dec, of
+                -- "15 Defias Trapper 8": "Readability check for the objective numbers")
+                local strokes = have and have > 0 and ns.OneLogCounted and ns.OneLogCounted(have, need, have >= need, "pointer")
+                return need .. " " .. name .. (strokes and ("  " .. strokes) or (have and have > 0 and ("  " .. have .. "/" .. need) or ""))
+            end
+            return name
+        end
+        if part.what == nil or part.what == "Credit" then
+            -- (the data calls some objectives just "Credit": the quest's own words instead, each still to do)
+            if not e.seen[":credit"] then
+                e.seen[":credit"] = true
+                local any = false
+                for _, g in ipairs(ns.QuestGameObjectives and ns.QuestGameObjectives(q.id) or {}) do
+                    if g.text and g.text ~= "" and not g.finished then
+                        e.list[#e.list + 1] = { text = g.text }
+                        any = true
+                    end
+                end
+                if not any then e.list[#e.list + 1] = { text = part.what or "?" } end
+            end
+        elseif part.item and part.item ~= part.what then
+            local it = e.items[part.item]
+            if not it then
+                it = { text = Counted(part.item), from = {}, fromSeen = {} }
+                e.items[part.item] = it
+                e.list[#e.list + 1] = it
+            end
+            if part.what and not it.fromSeen[part.what] then
+                it.fromSeen[part.what] = true
+                it.from[#it.from + 1] = part.what
+            end
+        elseif not e.seen[part.what] then
+            e.seen[part.what] = true
+            e.list[#e.list + 1] = { text = Counted(part.what) }
+        end
+    end
+    for _, q in ipairs(order) do
+        local e = byQuest[q]
+        local lvl, lc = GlassLevel(q.id, q.level)
+        local _, _, _, _, title = QuestLine(q.id, q.name, q.level)
+        out[#out + 1] = { quest = true, text = q.name or title, lvl = lvl, lvlC = lc, tick = cols and cols[q.id], right = GlassRight(q.id, false, true) }
+        if many and not shift then
+            if #e.list > 0 then hidden = true end
+        else
+            for _, a in ipairs(e.list) do
+                out[#out + 1] = { text = a.text, c = "soft" }
+                if a.from and a.from[1] then
+                    if shift then out[#out + 1] = { text = "from " .. table.concat(a.from, ", "), c = "faint" } else hidden = true end
+                end
+            end
+        end
+    end
+    return hidden
+end
+
+-- a pin's glass (npcs, spots: as OwnTip has them). hints: Shift's grey lines; ctl: the pin's click hints (nil: none,
+-- as before); more: Shift's own lines (a learned pin's "Learned by Waymark")
+local function GlassOwnTip(pin, npcs, spots, shift, hints, ctl, more)
+    local t0 = debugprofilestop and ns.CostAdd and debugprofilestop()
+    local rows, hidden = {}, false
+    local quests = 0
+    for _, n in ipairs(npcs) do quests = quests + #n.quests end
+    for _ in ipairs(spots) do quests = quests + 1 end
+    local many = quests >= 3   -- (the user: "More than 2 quest pins, ask goes behind shift")
+    local crowd = #npcs >= 2
+    local map = pin.GetMap and pin:GetMap()
+    local mapID = map and map.GetMapID and map:GetMapID()
+    -- (a head only on a continent or the world, givers alone or several: the zone they stand in, a little smaller. None
+    -- in a zone's view. The user, 5 Dec: "Header for givers in continent view, make fontsize abit smaller too", and
+    -- "I dont want: Headers on questpins, ground, individual or grouped givers in zone view.")
+    local head
+    local info = mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    local zoneType = Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
+    if npcs[1] and info and info.mapType and info.mapType < zoneType then
+        head = { text = GlassPlace(mapID, pin.normalizedX, pin.normalizedY), spaced = true, size = 9,
+                 count = quests >= 2 and (quests .. " quests") or nil }
+    end
+    for ni, n in ipairs(npcs) do
+        local giver = GlassGiver(n)
+        -- (who gives it: only with Shift, over their quests, several givers too. The user, 5 Dec, of "Darcy: Bring
+        -- Parker's lunch to Guard Park...": "the givers name in the ask taking up space it doesnt have to tbh")
+        if giver then
+            if shift then
+                rows[#rows + 1] = { text = giver .. (n.sub and n.sub ~= "" and ("  " .. GLASS_FAINT .. n.sub .. "|r") or ""), c = "head", at = "left",
+                                    gap = (crowd and ni > 1) and 6 or nil }
+            else
+                hidden = true
+            end
+        end
+        for i, q in ipairs(n.quests) do
+            if i > MAX_QUESTS and not shift then
+                rows[#rows + 1] = { text = string.format("...and %d more", #n.quests - MAX_QUESTS), c = "faint" }
+                hidden = true
+                break
+            end
+            local d = ns.QuestDetails and ns.QuestDetails(q.id) or {}
+            local _, _, _, _, title = QuestLine(q.id, q.title, q.level)
+            local lvl, lc = GlassLevel(q.id, q.level)
+            local mc = q.turnin and GLASS_GOLD or (d.repeatable or q.repeatable) and GLASS_BLUE or lc
+            local group = q.turnin and "turnins" or "questie"
+            rows[#rows + 1] = { quest = true, mark = q.turnin and "?" or "!", markC = mc, text = title, lvl = lvl, lvlC = lc,
+                                dress = ns.DressQuestIcon and function(t) ns.DressQuestIcon(t:GetParent(), t, group, { level = lvl, id = q.id }) end,
+                                right = GlassRight(q.id, q.turnin), gap = (crowd and ni > 1 and i == 1 and not (shift and giver)) and 6 or nil }
+            -- what it asks; on a turn-in only with Shift (the user, 5 Dec: "Remove the quest objective / turnin line
+            -- under the questname on turnins, only shown when shift is held.")
+            local ask, own, said = GlassAsk(q.id)
+            -- (an ask that is the quest's own text, not the things it names, only with Shift too. The user, 5 Dec, of
+            -- "Find Captain Sanders' footlocker and sear..." and "Starts from: ...": "all of that asktext could tbh be
+            -- behind shift", and "We really really dont want our tooltips larger than they have to be")
+            if ask then
+                if (many or q.turnin or own) and not shift then
+                    hidden = true
+                else
+                    said = (shift and quests == 1 and own) or nil   -- (a quest alone, Shift: its text whole, here, once)
+                    rows[#rows + 1] = { text = ask, c = "faint", wrap = said }
+                end
+            end
+            -- (on a turn-in only with Shift, as its ask: "The Unsent Letter" still said "Starts from: An Unsent Letter" under
+            -- its name. The user, 5 Dec: "Remove the quest objective / turnin line under the questname on turnins, only
+            -- shown when shift is held.")
+            if d.items and d.items[1] then
+                if not shift then
+                    hidden = true
+                else
+                    rows[#rows + 1] = { text = "Starts from: " .. table.concat(d.items, ", "), c = "faint" }
+                end
+            end
+            -- (Shift's extras only for a quest alone: for several, each one's filled the screen)
+            if quests == 1 then
+                local extra = {}
+                ns.Safe("tooltip extras", GlassMore, q.id, not said, extra)
+                if #extra > 0 then
+                    if shift then
+                        for _, x in ipairs(extra) do rows[#rows + 1] = x end
+                    else
+                        hidden = true
+                    end
+                end
+            end
+        end
+    end
+    if spots[1] then
+        local cols = mapID and ns.QuestGroundColours and ns.QuestGroundColours(mapID) or nil
+        local before = #rows
+        if GlassSpotRows(SpotRows(spots), cols, shift, many, rows) then hidden = true end
+        if npcs[1] and rows[before + 1] then rows[before + 1].gap = 6 end
+        if quests == 1 then
+            local extra = {}
+            ns.Safe("tooltip extras", GlassMore, spots[1].id, false, extra)
+            if #extra > 0 then
+                if shift then for _, x in ipairs(extra) do rows[#rows + 1] = x end else hidden = true end
+            end
+        end
+    end
+    -- Shift's own lines, then the clicks: only with Shift held
+    local tail = {}
+    for _, h in ipairs(hints or {}) do tail[#tail + 1] = h end
+    for _, h in ipairs(more or {}) do tail[#tail + 1] = h end
+    if ctl then
+        local own = {}
+        for i = 1, table.maxn(ctl) do
+            if ctl[i] then own[#own + 1] = ctl[i] end
+        end
+        own[#own + 1] = { "Right-click", "its menu" }   -- (as ns.PinHints)
+        for _, h in ipairs(ns.HintLines and ns.HintLines(own) or {}) do tail[#tail + 1] = h end
+    end
+    if #tail > 0 then
+        if shift then
+            for i, h in ipairs(tail) do rows[#rows + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil } end
+        else
+            hidden = true
+        end
+    end
+    return ns.GlassTip(pin, { kind = "pin", head = head, rows = rows, shift = hidden and not shift, map = mapID,
+                              scale = GlassScale(pin), cost = "Hover: pin tip", t0 = t0 })
+end
+
+-- Quest ground's tooltip in the glass (QuestGround.lua's Hover): rows as ns.QuestSpotLines', cols[id] its ground's
+-- colour, ctl the click hints. False: the game's tooltip instead (One log off)
+function ns.QuestSpotGlass(host, rows, cols, mapID, ctl)
+    if not (GlassOn() and host and type(rows) == "table") then return false end
+    local ok, done = pcall(function()
+        local t0 = debugprofilestop and ns.CostAdd and debugprofilestop()
+        local shift = IsShiftKeyDown()
+        local quests, seen = 0, {}
+        for _, row in ipairs(rows) do
+            if not seen[row.quest] then seen[row.quest] = true quests = quests + 1 end
+        end
+        local out = {}
+        local hidden = GlassSpotRows(rows, cols, shift, quests >= 3, out)
+        if quests == 1 and rows[1] then
+            local extra = {}
+            ns.Safe("tooltip extras", GlassMore, rows[1].quest.id, false, extra)
+            if #extra > 0 then
+                if shift then for _, x in ipairs(extra) do out[#out + 1] = x end else hidden = true end
+            end
+        end
+        local lines = ns.HintLines and ns.HintLines(ctl or {}) or {}
+        if #lines > 0 then
+            if shift then
+                for i, h in ipairs(lines) do out[#out + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil } end
+            else
+                hidden = true
+            end
+        end
+        return ns.GlassTip(host, { kind = "ground", rows = out, shift = hidden and not shift, map = mapID,
+                                   scale = GlassScale(host), cost = "Hover: ground tip", t0 = t0 })
+    end)
+    if not ok and not glassFailed then
+        glassFailed = true
+        ns.Log("The glass tooltip failed, using the game's:", tostring(done))
+    end
+    return ok and done or false
+end
+
+-- The other map tooltips in the glass (5 Dec): a dungeon's door (Dungeon.lua), a camp (Camps.lua), a boss's skull and
+-- the book's ring on it (Dungeon.lua, Notebook.lua), a danger's mark (Dangers.lua), a dungeon's things (DungeonObjects.lua).
+-- Their parts here, where the quest pins' are: whether the glass is to be had, its size, a quest's row.
+function ns.GlassTipOn() return GlassOn() end
+function ns.GlassTipScale(host) return GlassScale(host) end
+local GLASS_DIM = { 0.52, 0.50, 0.46 }   -- (the glass's faint, for a level column, which takes { r, g, b })
+local STATE_SAID = { have = { "in your log", "green" }, done = { "done", "faint" } }
+-- a quest's row as the quest pins draw it: the map's own "!" (not taken) or "?" (in your log: grey until it is
+-- complete, as the game's own), the level in its colour, the gold name. A quest done: no mark, the name and level
+-- faint. state: "have", "done" or nil (not taken), as the book's ns.NotebookQuests; name: its name where the data has
+-- none (a Forever page's quest without an id); said: its state in words at the right ("in your log", "done", "not
+-- taken"), as the game's tooltip said them on a dungeon's door; a string: its words for one not taken ("found inside")
+-- a quest's state for a row: "have" (in your log), "done", or nil (not taken)
+function ns.GlassQuestState(id)
+    if type(id) ~= "number" then return nil end
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.IsOnQuest and select(2, pcall(QL.IsOnQuest, id)) == true then return "have" end
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and select(2, pcall(C_QuestLog.IsQuestFlaggedCompleted, id)) == true then
+        return "done"
+    end
+    return nil
+end
+function ns.GlassQuestRow(id, state, name, said)
+    local title, lvl, lc = name, nil, nil
+    if type(id) == "number" then
+        local _, _, _, _, t = QuestLine(id, name)
+        title = t
+        lvl, lc = GlassLevel(id)
+    end
+    local row = { quest = true, text = title or "?", lvl = lvl, lvlC = lc }
+    if state == "done" then
+        -- (a quest's name stays in the quests' gold, done or not: the user, 6 Dec, of an heirloom's tooltip, "Gold for
+        -- quest title. Check all." A quest done says so by its missing mark, its faint level and "done" where said)
+        row.lvlC = GLASS_DIM
+    elseif type(id) == "number" and ns.DressQuestIcon then
+        if state == "have" then
+            local ready = ns.ToldComplete and ns.ToldComplete(id) and true or false
+            row.mark, row.markC = "?", ready and GLASS_GOLD or GLASS_DIM
+            row.dress = function(t)
+                ns.DressQuestIcon(t:GetParent(), t, "turnins", { id = id })
+                if not ready then
+                    t:SetDesaturated(true)
+                    t:SetVertexColor(0.78, 0.78, 0.78, 1)
+                end
+            end
+        else
+            row.mark, row.markC = "!", lc
+            row.dress = function(t) ns.DressQuestIcon(t:GetParent(), t, "questie", { level = lvl, id = id }) end
+        end
+    end
+    if said then
+        local s = STATE_SAID[state] or { type(said) == "string" and said or "not taken", "faint" }
+        row.right, row.rightC = s[1], s[2]
+    end
+    return row
+end
+-- a quest's id by its name, for a thing's "For: Knowledge in the Deeps" (Data/DungeonObjects.lua names its quests by
+-- name): the one in your log, else the one your race may take, else the lowest. Our own quest data, read once
+local byName
+function ns.QuestIdByName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    if not byName then
+        byName = {}
+        local Q = ns.WorldQuestData and ns.WorldQuestData.quests
+        for id, r in pairs(Q or {}) do
+            local n = type(r) == "table" and r[1]
+            if type(n) == "string" then
+                local list = byName[n] or {}
+                list[#list + 1] = id
+                byName[n] = list
+            end
+        end
+        for _, list in pairs(byName) do table.sort(list) end
+    end
+    local list = byName[name]
+    if not list then return nil end
+    if #list == 1 then return list[1] end
+    local QL = ns.QuestLogPretend or C_QuestLog
+    for _, id in ipairs(list) do
+        if QL and QL.IsOnQuest and select(2, pcall(QL.IsOnQuest, id)) == true then return id end
+    end
+    local race = UnitRace and select(3, UnitRace("player"))
+    local bit = race and ((race == 95 and 2 ^ 32) or (race == 96 and 2 ^ 33) or (race <= 30 and 2 ^ (race - 1)))
+    if bit then
+        local Q = ns.WorldQuestData.quests
+        for _, id in ipairs(list) do
+            local races = tonumber(Q[id][4]) or 0
+            if races == 0 or math.floor(races / bit) % 2 == 1 then return id end
+        end
+    end
+    return list[1]
+end
+
 -- Any quest pin's tooltip (Learn.lua's too): npcs / spots as Gather makes
 -- them (a quest may carry title, level, repeatable of its own); questie:
--- Questie's tooltip where it's loaded; hints: grey lines at the bottom
-function ns.QuestTooltip(pin, npcs, spots, questie, hints)
+-- Questie's tooltip where it's loaded; hints: grey lines at the bottom.
+-- One log on (and not Questie's tooltip): the glass instead, and true back: then ctl (the pin's click hints, as
+-- ns.PinHints takes them) and more (Shift's own lines) are said in it, and the caller adds nothing to the game's
+function ns.QuestTooltip(pin, npcs, spots, questie, hints, ctl, more)
     hovered = pin
     ns.ShiftRefresh(pin, function(p) p:OnEnter() end)
+    if not (questie and ns.db.questie.tooltip and QuestieLoader) and GlassOn() then
+        local ok, done = pcall(GlassOwnTip, pin, npcs or {}, spots or {}, IsShiftKeyDown(), hints, ctl, more)
+        if ok and done then
+            if GameTooltip:IsShown() and GameTooltip:GetOwner() == pin then GameTooltip:Hide() end
+            return true
+        end
+        if not ok and not glassFailed then
+            glassFailed = true
+            ns.Log("The glass tooltip failed, using the game's:", tostring(done))
+        end
+    end
     -- (questie.tooltip on: Questie's for all of them, else ours for all of them)
     if not (questie and ns.db.questie.tooltip and QuestieTip(pin, npcs, spots)) then
         GameTooltip.ShownAsMapIcon, GameTooltip._Rebuild = nil, nil
@@ -903,6 +1399,7 @@ function ns.QuestTipProxy() return proxy end
 function ns.QuestTooltipLeave()
     hovered = nil
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide() end
     -- (Questie's own icons do this on leave; its unit tooltips wait on it)
     GameTooltip.ShownAsMapIcon, GameTooltip._Rebuild = false, nil
     if proxy then proxy:Hide() end
@@ -917,11 +1414,16 @@ end
 
 function BFIQuestiePinMixin:OnEnter()
     local npcs, spots = Gather(Cluster(self))
-    ns.QuestTooltip(self, npcs, spots, true)
-    ns.PinHints({ OpensQuestWindow(self) and { "Click", "open in quest log" } or self.bfiGroup == "spots" and { "Click", "keep its quest's spots lit" } or nil,
-                  self.questId and { "Shift-click", "link it in chat" } or nil,
-                  TomTom and TomTom.AddWaypoint and { "Ctrl-click", "a TomTom arrow" } or nil })
-    GameTooltip:Show()
+    local function Ctl()
+        return { OpensQuestWindow(self) and { "Click", "open in quest log" } or self.bfiGroup == "spots" and { "Click", "keep its quest's spots lit" } or nil,
+                 self.questId and { "Shift-click", "link it in chat" } or nil,
+                 TomTom and TomTom.AddWaypoint and { "Ctrl-click", "a TomTom arrow" } or nil }
+    end
+    -- (the glass says the hints itself, with Shift: the game's tooltip gets them here)
+    if not ns.QuestTooltip(self, npcs, spots, true, nil, Ctl()) then
+        ns.PinHints(Ctl())
+        GameTooltip:Show()
+    end
     -- an objective spot: all of its quest's spots glow (Tracker.lua)
     if self.bfiGroup == "spots" and ns.HoverQuestGlow then ns.HoverQuestGlow(self.questId) end
     ShowCamps(self, true)

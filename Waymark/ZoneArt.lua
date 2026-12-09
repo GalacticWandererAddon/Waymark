@@ -310,9 +310,9 @@ local function LayBase(z, sx, sy)
         if pw > 0 and ph > 0 then
             local t = Tex(z, false, "ARTWORK", -2)
             -- (only when it's another file: set again on a resize, a tile dropped out till it reloaded)
-            local file = ns.MapArtFile and ns.MapArtFile(fid) or fid
+            local file, filter = ns.ContArtFile(fid)
             if t.artFile ~= file then
-                t:SetTexture(file, nil, nil, "LINEAR")
+                t:SetTexture(file, nil, nil, filter)
                 t.artFile = file
             end
             t:SetTexCoord(0, pw / tw, 0, ph / th)
@@ -342,12 +342,14 @@ local function Build(z, hold)
     local keys, n = z.keys, z.keysN
     local ec = ns.db.explore
     local fog = ns.IsShown("explore")
+    -- (gen: the test bench's "every zone as if", Lab only, changed what counts as found; 0 without the Lab)
+    local gen = ns.LandPretend and ns.LandPretend.gen or 0
     local want = n .. "|" .. tostring(fog) .. "|" .. tostring(ec.fogStyle) .. "|" .. tostring(ec.fogAlpha)
-        .. "|" .. f:GetWidth()
+        .. "|" .. f:GetWidth() .. "|" .. gen
     if z.builtFor == want then return end
     if hold then return true end
     z.builtFor = want
-    z.bN, z.bFog, z.bStyle, z.bAlpha, z.bW = n, fog, ec.fogStyle, ec.fogAlpha, f:GetWidth()  -- (Stale's)
+    z.bN, z.bFog, z.bStyle, z.bAlpha, z.bW, z.bGen = n, fog, ec.fogStyle, ec.fogAlpha, f:GetWidth(), gen  -- (Stale's)
     z.usedBase, z.usedPieces = 0, 0
 
     local aw, ah = ns.MapArtSize(z.id)
@@ -372,7 +374,7 @@ local function Build(z, hold)
             -- (Unexplored areas off: only what you've found, as on the zone map)
             local unexplored = not keys[o.key]
             if fog or not unexplored then
-                ns.LayMapOverlay(o, z.pieces, sx, sy, Getter(unexplored))
+                ns.LayMapOverlay(o, z.pieces, sx, sy, Getter(unexplored), true)
             end
         end
     else
@@ -380,7 +382,7 @@ local function Build(z, hold)
         local ok, explored = pcall(C_MapExplorationInfo.GetExploredMapTextures, z.id)
         for _, e in ipairs(ok and explored or {}) do
             ns.LayMapOverlay({ w = e.textureWidth, h = e.textureHeight, x = e.offsetX, y = e.offsetY,
-                               files = e.fileDataIDs or {} }, z.pieces, sx, sy, Getter(false))
+                               files = e.fileDataIDs or {} }, z.pieces, sx, sy, Getter(false), true)
         end
     end
 
@@ -515,7 +517,8 @@ function ns.LayCloneArt(get, frame, o, zid, zr, l, t, r, b, cw, ch)
             end
             if br > bl and bb > bt then
                 local tex = get(tl.piece)
-                tex:SetTexture(ns.MapArtFile and ns.MapArtFile(tl[1]) or tl[1], wrap, wrap, "LINEAR")
+                local file, filter = ns.ContArtFile(tl[1])
+                tex:SetTexture(file, wrap, wrap, filter)
                 local ulx, uly = UV(tl, Src(bl, bt))
                 local llx, lly = UV(tl, Src(bl, bb))
                 local urx, ury = UV(tl, Src(br, bt))
@@ -1027,6 +1030,7 @@ local function Stale(z)
     if not (z.builtFor and z.keys) then return true end
     local now = GetTime()
     if now - z.keysAt >= 2 then return true end  -- (what you've explored is asked again: Build's)
+    if z.bGen ~= (ns.LandPretend and ns.LandPretend.gen or 0) then z.keysAt = now - 2 return true end   -- (the bench's pretend)
     local ec = ns.db.explore
     return z.bN ~= z.keysN or z.bFog ~= ns.IsShown("explore") or z.bStyle ~= ec.fogStyle
         or z.bAlpha ~= ec.fogAlpha or z.bW ~= z.frame:GetWidth()
@@ -1559,12 +1563,12 @@ local function WarmList(cont)
     for _, z in ipairs(ZonesOf(cont)) do
         Add(z.shape)
         local _, tiles = ns.MapArtLayer(z.id)
-        for _, fid in ipairs(tiles or {}) do Add(ns.MapArtFile and ns.MapArtFile(fid) or fid) end
+        for _, fid in ipairs(tiles or {}) do Add((ns.ContArtFile(fid))) end
     end
     -- (the zones' area pieces last: most of the files, and the detail that came in late)
     for _, z in ipairs(ZonesOf(cont)) do
         for _, o in ipairs(ns.ZoneOverlays and ns.ZoneOverlays(z.id) or {}) do
-            for _, fid in ipairs(o.files or {}) do Add(ns.MapArtFile and ns.MapArtFile(fid) or fid) end
+            for _, fid in ipairs(o.files or {}) do Add((ns.ContArtFile(fid))) end
         end
     end
     return files

@@ -53,6 +53,9 @@ end
 
 -- keys of the overlays you've explored on this map
 local function ExploredKeys(mapID)
+    -- (the test bench's "every zone as if", Lab only: Lab\LandPretend.lua. Without the Lab, or as it is: nil)
+    local pretend = ns.LandPretend and ns.LandPretend.Keys(mapID)
+    if pretend then return pretend end
     local keys = {}
     if not (C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures) then return keys end
     local ok, list = pcall(C_MapExplorationInfo.GetExploredMapTextures, mapID)
@@ -174,6 +177,12 @@ function ns.IsOutsideZone(mapID, nx, ny)
     local cont, minX, maxX, minY, maxY = unpack(c.rect)
     local ok, at = pcall(C_Map.GetMapInfoAtPosition, cont, minX + nx * (maxX - minX), minY + ny * (maxY - minY))
     local outside = ok and at and at.mapID ~= mapID and at.mapType == Enum.UIMapType.Zone or false
+    -- (a capital and the zone it lies in are not each other's neighbours: on Teldrassil's map the pins in
+    -- Darnassus were hidden as another zone's, and on Darnassus's map the ones just past the city, so each view had
+    -- another set of quests; the user, 2026-11-29: "inconsistent quest pins. Different quests shown in different views")
+    if outside and ns.CapitalZone and (ns.CapitalZone(at.mapID) == mapID or ns.CapitalZone(mapID) == at.mapID) then
+        outside = false
+    end
     c[key] = outside
     return outside
 end
@@ -215,8 +224,9 @@ function ns.IsUnexploredAt(mapID, nx, ny)
     local list = mapID and Overlays(mapID)
     if not list then return false end
     local c = keyCache[mapID]
-    if not c or GetTime() - c.t > 3 then
-        c = { t = GetTime(), keys = ExploredKeys(mapID) }
+    local gen = ns.LandPretend and ns.LandPretend.gen or 0   -- (the bench's "every zone as if" changed: asked again)
+    if not c or GetTime() - c.t > 3 or c.gen ~= gen then
+        c = { t = GetTime(), keys = ExploredKeys(mapID), gen = gen }
         keyCache[mapID] = c
     end
     local aw, ah = ArtSize(mapID)
@@ -239,7 +249,8 @@ local function PowerOf2(n)
     return p
 end
 
-local function LayOverlay(o, parent, sx, sy, getTexture)
+-- (small: drawn small on a continent, the small copies with every smaller level: ns.ContArtFile, Detail.lua)
+local function LayOverlay(o, parent, sx, sy, getTexture, small)
     local across, down = math.ceil(o.w / 256), math.ceil(o.h / 256)
     for row = 1, down do
         local ph = row < down and 256 or (o.h - 256 * (down - 1))
@@ -257,9 +268,11 @@ local function LayOverlay(o, parent, sx, sy, getTexture)
                 end
                 -- (the sharp copy, where the map art addon has one: Detail.lua)
                 -- (only when it's another file: set again on a resize, a tile dropped out till it reloaded)
-                local file = ns.MapArtFile and ns.MapArtFile(fid) or fid
+                local file, filter
+                if small and ns.ContArtFile then file, filter = ns.ContArtFile(fid)
+                else file, filter = ns.MapArtFile and ns.MapArtFile(fid) or fid, "LINEAR" end
                 if tex.artFile ~= file then
-                    tex:SetTexture(file, nil, nil, "LINEAR")
+                    tex:SetTexture(file, nil, nil, filter)
                     tex.artFile = file
                 end
                 tex:SetTexCoord(0, pw / fw, 0, ph / fh)
@@ -313,17 +326,28 @@ end
 
 -- Forever's maps on Classic Era (/bfi forevermap, dev): the game's explored pieces are
 -- Classic Era's (Detail.lua hides them), so Forever's explored ones are laid here
+-- The bench's "every zone as if" (Lab\LandPretend.lua) does the same: the game's explored art is hidden (Detail.lua)
+-- and the pretended found pieces are laid here.
 local function UpdateSeen(map, mapID)
-    local list = ns.ForeverMapDev() and mapID and Overlays(mapID)
+    local pretend = ns.LandPretend and ns.LandPretend.On()
+    -- (the Lab's Blank sheet, the sight's switch on: the game's explored art is hidden (Detail.lua) and nothing is laid
+    -- here, not even areas found since: finding an area fills nothing, only walking paints. The user, 6 Dec, Westfall:
+    -- "Sentinel hill square filled once i reached this spot". Pencil.lua's ns.PencilBlankSet; nil without the Lab)
+    local blank = not pretend and mapID and ns.PencilBlankSet and ns.PencilBlankSet(mapID)
+    local list = (ns.ForeverMapDev() or pretend or blank) and mapID and Overlays(mapID)
     if not list then
         seenHost:Hide()
         return
     end
     local keys = ExploredKeys(mapID)
+    if blank then
+        keys = {}
+        pretend = "b"   -- (in the layout's key below: laid again when Blank sheet comes or goes)
+    end
     local n = 0
     for _ in pairs(keys) do n = n + 1 end
     local canvas = map:GetCanvas()
-    local want = mapID .. "|" .. n .. "|" .. canvas:GetWidth()
+    local want = mapID .. "|" .. n .. "|" .. canvas:GetWidth() .. (pretend and ("|" .. tostring(pretend) .. (ns.LandPretend and ns.LandPretend.gen or 0)) or "")
     if seenFor ~= want then
         seenFor = want
         local aw, ah = ArtSize(mapID)
@@ -405,6 +429,8 @@ end
 local function CheckDiscoveries(map)
     local mapID = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if not mapID or not Overlays(mapID) then return end
+    -- (the bench's "every zone as if": no gold flash for pretended areas, nor for the real ones coming back)
+    if ns.LandPretend and ns.LandPretend.On() then known[mapID] = nil return end
     local keys = ExploredKeys(mapID)
     local before = known[mapID]
     known[mapID] = keys

@@ -508,10 +508,12 @@ function BFILearnedPinMixin:OnEnter()
     for _, id in ipairs(p.available) do Add(id, false) end
     local spot = p.giver.spots and p.giver.spots[self:GetMap():GetMapID()]
     local visits = spot and spot[3] or 1
-    ns.QuestTooltip(self, { npc }, {}, allKnown, {})
+    local learned = string.format("Learned by Waymark (%d visit%s)", visits, visits == 1 and "" or "s")
+    -- (One log on: the glass, which says both with Shift itself, Pin.lua)
+    if ns.QuestTooltip(self, { npc }, {}, allKnown, {}, {}, { learned }) then return end
     -- (where it came from: only with Shift held. The user, 2026-11-22: "hide this behind shift modifier")
     if IsShiftKeyDown() then
-        GameTooltip:AddLine(string.format("Learned by Waymark (%d visit%s)", visits, visits == 1 and "" or "s"), 0.5, 0.5, 0.5)
+        GameTooltip:AddLine(learned, 0.5, 0.5, 0.5)
     end
     -- (both ways: the hints themselves show only with Shift, so the menu's hint never came up. The release check)
     ns.PinHints()

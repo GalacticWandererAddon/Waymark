@@ -402,6 +402,9 @@ local function Make()
     f:SetHeight(60 + LIST_H + 76)
     f:SetScript("OnShow", Fill)
     Place()
+    -- (a new frame is shown: hidden here, so the toggle's first click shows and fills it. It found the frame "open"
+    -- and closed it: the first click of a session did nothing. Release's clean-install check, 8 Dec)
+    f:Hide()
 end
 
 -- the window open, or closed again

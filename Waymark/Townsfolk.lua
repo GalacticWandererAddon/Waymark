@@ -595,7 +595,7 @@ function BFITownsfolkPinMixin:ApplyCurrentAlpha()
 end
 
 function BFITownsfolkPinMixin:OnAcquired(p, icon, label)
-    self.info, self.label = p, label
+    self.info, self.label, self.iconFile = p, label, icon
     self.Icon:SetTexture(icon)
     -- (the inked headstone needs a little more room than an icon)
     local size = icon == HEADSTONE and 16 or 14
@@ -607,9 +607,61 @@ end
 
 local StockRows
 
+-- The glass (One log on, OneLog.lua's ns.GlassTip): one row a person, the map's own icon before the name, the
+-- role faint at the right, no head (mockups/tooltips/other-tips-1.jpg, row 1, C). The user, 5 Dec: "townsfolk get
+-- icons. Make sure its centered on the line". "Also: ...", "Learned by Waymark" and the click only with Shift: "We
+-- really really dont want our tooltips larger than they have to be." True when it drew.
+local glassFailed
+local function TownGlass(pin)
+    local members, shift = pin.info.members, IsShiftKeyDown()
+    local rows, hidden = {}, false
+    for i, p in ipairs(members) do
+        -- (the pin's own icon for the one it shows and for a group of one type; a mixed group's others their own)
+        local icon = pin.iconFile
+        if i > 1 and pin.info.mixed and p.kind and p.kind.t then
+            icon = (p.kind.t.key == "Spirit Healer" and Cfg().graveMark ~= "game") and HEADSTONE or p.kind.t.icon
+        end
+        local name = p.name or (#members == 1 and pin.label) or "?"
+        local what = p.sub or (p.kind and p.kind.t and p.kind.t.label) or pin.label or ""
+        -- (a Spirit Healer's name is what it is: said once)
+        if what:lower() == name:lower() then what = nil end
+        rows[#rows + 1] = { text = name, c = "soft", at = "left", icon = icon and { file = icon } or nil, right = what, rightC = "faint" }
+    end
+    local more = {}
+    if pin.info.also then more[#more + 1] = { text = "Also: " .. pin.info.also, c = "faint", at = "left", wrap = true } end
+    local learned = 0
+    for _, p in ipairs(members) do if p.learned then learned = learned + 1 end end
+    if learned > 0 then
+        more[#more + 1] = { text = learned == #members and "Learned by Waymark" or string.format("%d learned by Waymark", learned), c = "faint", at = "left" }
+    end
+    -- (only where the menu has something in it: most townsfolk have none without TomTom)
+    if (TomTom and TomTom.AddWaypoint) or #(StockRows(pin) or {}) > 0 then
+        for i, h in ipairs(ns.HintLines and ns.HintLines({ { "Right-click", "its menu" } }) or {}) do
+            more[#more + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil }
+        end
+    end
+    if #more > 0 then
+        if shift then for _, r in ipairs(more) do rows[#rows + 1] = r end else hidden = true end
+    end
+    local map = pin.GetMap and pin:GetMap()
+    return ns.GlassTip(pin, { kind = "town", rows = rows, shift = hidden and not shift, map = map and map.GetMapID and map:GetMapID(),
+                              scale = ns.GlassTipScale and ns.GlassTipScale(pin) or 1, cost = "Hover: town tip" })
+end
+
 function BFITownsfolkPinMixin:OnEnter()
     local members = self.info.members
     ns.ShiftRefresh(self, function(p) p:OnEnter() end)   -- (Shift shows where a learned one came from)
+    if ns.OneLog and ns.OneLog() and ns.GlassTip then
+        local ok, done = pcall(TownGlass, self)
+        if ok and done then
+            if GameTooltip:IsShown() and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+            return
+        end
+        if not ok and not glassFailed then
+            glassFailed = true
+            ns.Log("The townsfolk glass tooltip failed, using the game's:", tostring(done))
+        end
+    end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if #members == 1 then
         local p = members[1]
@@ -683,6 +735,7 @@ end
 
 function BFITownsfolkPinMixin:OnLeave()
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
 end
 -- the map wires a pin's mouse-over to these (see Pin.xml)
 BFITownsfolkPinMixin.OnMouseEnter = BFITownsfolkPinMixin.OnEnter

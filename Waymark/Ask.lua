@@ -57,14 +57,39 @@ local function Button(parent)
     Font(b.label, HAND, 15)
     b.label:SetTextColor(WORDS[1], WORDS[2], WORDS[3])
     b.label:SetPoint("CENTER")
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetPoint("TOPLEFT", -6, 1)
-    hl:SetPoint("BOTTOMRIGHT", 6, -1)
-    hl:SetColorTexture(1, 0.82, 0, 0.12)
+    -- (under the pointer: the words a shade lighter over a soft band of warm light fading out at both ends, as the
+    -- quest log's links light; no filled block. The user, 2 Dec, of the gold box it was: "Hover is hard and ugly")
+    b.band = {}
+    for k, part in ipairs({ { 0, 0.3, 0, 1 }, { 0.3, 0.7, 1, 1 }, { 0.7, 1, 1, 0 } }) do
+        local tx = b:CreateTexture(nil, "BACKGROUND")
+        tx:SetTexture("Interface\\Buttons\\WHITE8X8")
+        local c1 = CreateColor and CreateColor(1, 0.93, 0.78, 0.08 * part[3])
+        local c2 = CreateColor and CreateColor(1, 0.93, 0.78, 0.08 * part[4])
+        if not (c1 and tx.SetGradient and pcall(tx.SetGradient, tx, "HORIZONTAL", c1, c2)) then tx:SetVertexColor(1, 0.93, 0.78, 0.04 * (part[3] + part[4])) end
+        tx.from, tx.to = part[1], part[2]
+        tx:Hide()
+        b.band[k] = tx
+    end
+    function b:Lit(on)
+        local c = self.ink or WORDS
+        local up = on and 0.35 or 0   -- (a shade toward white)
+        self.label:SetTextColor(c[1] + (1 - c[1]) * up, c[2] + (1 - c[2]) * up, c[3] + (1 - c[3]) * up)
+        for _, tx in ipairs(self.band) do tx:SetShown(on and true or false) end
+    end
+    b:SetScript("OnEnter", function(self) self:Lit(true) end)
+    b:SetScript("OnLeave", function(self) self:Lit(false) end)
     b:SetHeight(22)
     function b:Set(text, pad, color)
         self.label:SetText((PadOn() and ("|cff" .. color .. pad .. "|r  ") or "") .. text)
         self:SetWidth(self.label:GetStringWidth() + 8)
+        -- (the band reaches a little past the words at both ends)
+        local w = self:GetWidth() + 24
+        for _, tx in ipairs(self.band) do
+            tx:ClearAllPoints()
+            tx:SetPoint("TOPLEFT", self, "TOPLEFT", -12 + w * tx.from, 1)
+            tx:SetPoint("BOTTOMRIGHT", self, "BOTTOMLEFT", -12 + w * tx.to, -1)
+        end
+        self:Lit(self:IsMouseOver())
     end
     return b
 end
@@ -121,7 +146,8 @@ local function Make()
     f.ok = Button(f)
     f.no = Button(f)
     f.ok:SetScript("OnClick", function() Close(true) end)
-    f.ok.label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    f.ok.ink = GOLD
+    f.ok:Lit(false)
     f.no:SetScript("OnClick", function() Close(false, true) end)
 
     -- Enter and Escape without a line to write (with one, the edit box takes them). Other keys

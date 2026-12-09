@@ -39,6 +39,7 @@ end
 
 local frame          -- the tracker
 local rows = {}      -- its lines, reused
+ns.trackerRows = rows   -- (One log lights a quest's lines together: OneLog.lua's TrackerLight)
 local list = {}      -- the quests shown, in order (Collect)
 local untracked = {} -- with onlyTracked: the ones here you don't track (to track from the list)
 local lastOrder = {} -- [questID] = place last time, so near-equal distances don't swap
@@ -56,19 +57,21 @@ local DIST_BUCKET = 25  -- yards: closer than this counts as the same distance
 -- Quest log (the modern C_QuestLog on Forever, the old globals elsewhere) -----
 
 local function NumEntries()
-    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries then return (C_QuestLog.GetNumQuestLogEntries()) end
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetNumQuestLogEntries then return (QL.GetNumQuestLogEntries()) end
     return GetNumQuestLogEntries and (GetNumQuestLogEntries()) or 0
 end
 
 local function Entry(i)
-    if C_QuestLog and C_QuestLog.GetInfo then
-        local info = C_QuestLog.GetInfo(i)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetInfo then
+        local info = QL.GetInfo(i)
         if not info then return end
         local e = { title = info.title, level = info.level, isHeader = info.isHeader,
                     id = info.questID, group = info.suggestedGroup }
         if not info.isHeader and info.questID then
-            e.complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID) or false
-            e.failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(info.questID) or false
+            e.complete = QL.IsComplete and QL.IsComplete(info.questID) or false
+            e.failed = QL.IsFailed and QL.IsFailed(info.questID) or false
             e.complete = ns.QuestReady(info.questID, i, e.complete, e.failed)
         end
         return e
@@ -82,8 +85,9 @@ local function Entry(i)
 end
 
 local function LogIndex(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local i
-    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then i = C_QuestLog.GetLogIndexForQuestID(id)
+    if QL and QL.GetLogIndexForQuestID then i = QL.GetLogIndexForQuestID(id)
     else i = GetQuestLogIndexByID and GetQuestLogIndexByID(id) end
     return i and i > 0 and i or nil
 end
@@ -91,9 +95,10 @@ end
 -- the quest's tag: elite, dungeon, raid, group (by name and the game's IDs)
 local TAG_GROUP, TAG_RAID, TAG_DUNGEON = 1, 62, 81
 local function Tags(id, group)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local tagID, name
-    if C_QuestLog and C_QuestLog.GetQuestTagInfo then
-        local ok, t = pcall(C_QuestLog.GetQuestTagInfo, id)
+    if QL and QL.GetQuestTagInfo then
+        local ok, t = pcall(QL.GetQuestTagInfo, id)
         if ok and t then tagID, name = t.tagID, t.tagName end
     elseif GetQuestTagInfo then
         local ok, a, b = pcall(GetQuestTagInfo, id)
@@ -114,8 +119,9 @@ local function Tags(id, group)
 end
 
 local function Objectives(id, index)
-    if C_QuestLog and C_QuestLog.GetQuestObjectives then
-        local ok, objs = pcall(C_QuestLog.GetQuestObjectives, id)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetQuestObjectives then
+        local ok, objs = pcall(QL.GetQuestObjectives, id)
         if ok and objs then return objs end
     end
     local out = {}
@@ -149,7 +155,8 @@ local function Focus()
 end
 
 local function GameWatched(id, index)
-    if C_QuestLog and C_QuestLog.GetQuestWatchType then return C_QuestLog.GetQuestWatchType(id) ~= nil end
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetQuestWatchType then return QL.GetQuestWatchType(id) ~= nil end
     if IsQuestWatched and index then return IsQuestWatched(index) and true or false end
     return false
 end
@@ -160,18 +167,20 @@ end
 
 -- the game's watch list is full
 local function GameWatchFull()
+    local QL = ns.QuestLogPretend or C_QuestLog
     local max = MAX_WATCHABLE_QUESTS
     if not max then return false end
-    local n = (C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches())
+    local n = (QL and QL.GetNumQuestWatches and QL.GetNumQuestWatches())
         or (GetNumQuestWatches and GetNumQuestWatches()) or 0
     return n >= max
 end
 
 local function Watch(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local index = LogIndex(id)
     if not index or IsWatched(id, index) then return end
     if not GameWatchFull() then
-        if C_QuestLog and C_QuestLog.AddQuestWatch then pcall(C_QuestLog.AddQuestWatch, id)
+        if QL and QL.AddQuestWatch then pcall(QL.AddQuestWatch, id)
         elseif AddQuestWatch then pcall(AddQuestWatch, index) end
     end
     -- the game didn't take it: ours
@@ -180,11 +189,12 @@ local function Watch(id)
 end
 
 local function ToggleWatch(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local index = LogIndex(id)
     if IsWatched(id, index) then
         OwnWatched()[id] = nil
         if GameWatched(id, index) then
-            if C_QuestLog and C_QuestLog.RemoveQuestWatch then C_QuestLog.RemoveQuestWatch(id)
+            if QL and QL.RemoveQuestWatch then QL.RemoveQuestWatch(id)
             elseif RemoveQuestWatch and index then RemoveQuestWatch(index) end
         end
         dirty = true
@@ -192,14 +202,18 @@ local function ToggleWatch(id)
         Watch(id)
     end
 end
+-- (the one rule for tracking: the world log's track and untrack come here too, WorldPanel.lua's ToggleTrack. The
+-- user, 2 Dec: with the game's list full, tracking from the log did nothing)
+ns.ToggleWatch = ToggleWatch
 
 -- the quests you track, [questID] = true (the map's "tracked quests only" filter)
 function ns.TrackedQuests()
+    local QL = ns.QuestLogPretend or C_QuestLog
     local out = {}
     for i = 1, NumEntries() do
         local id, header
-        if C_QuestLog and C_QuestLog.GetInfo then
-            local info = C_QuestLog.GetInfo(i)
+        if QL and QL.GetInfo then
+            local info = QL.GetInfo(i)
             if info then id, header = info.questID, info.isHeader end
         elseif GetQuestLogTitle then
             local _, _, _, isHeader, _, _, _, qid = GetQuestLogTitle(i)
@@ -238,6 +252,7 @@ local function TitleIndex(button)
 end
 
 local function HookQuestLog()
+    local QL = ns.QuestLogPretend or C_QuestLog
     if UIErrorsFrame and UIErrorsFrame.AddMessage then
         hooksecurefunc(UIErrorsFrame, "AddMessage", function(_, msg)
             if WatchRefusal(msg) then refusedAt = GetTime() end
@@ -249,7 +264,7 @@ local function HookQuestLog()
         if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() then return end
         refusedAt = nil
         local index = TitleIndex(self)
-        local id = index and (C_QuestLog.GetQuestIDForLogIndex and C_QuestLog.GetQuestIDForLogIndex(index) or GetQuestLogTitle and select(8, GetQuestLogTitle(index)))
+        local id = index and (QL.GetQuestIDForLogIndex and QL.GetQuestIDForLogIndex(index) or GetQuestLogTitle and select(8, GetQuestLogTitle(index)))
         if not id or id == 0 then return end
         local own = OwnWatched()
         own[id] = not own[id] or nil
@@ -263,6 +278,11 @@ end
 local function OnQuestEvent(event, a, b)
     if event == "QUEST_ACCEPTED" then
         local id = b or a
+        -- (One log: its title is written in when its line first shows, QuestLine below)
+        if id and ns.OneLog and ns.OneLog() then
+            ns.trackerNew = ns.trackerNew or {}
+            ns.trackerNew[id] = GetTime()
+        end
         if Cfg().autoTrack and id then
             C_Timer.After(0.3, function() Watch(id) end)  -- (once the log has it)
         end
@@ -280,6 +300,7 @@ end
 -- Opening the quest log at a quest. (On Forever, opening it from addon code
 -- with the gamepad UI on taints its bindings, which crashes: Questie warns too.)
 local function OpenLog(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     if ns.Trail then ns.Trail("open the game's quest log") end
     if InCombatLockdown() then ns.Log("Can't open the quest log in combat.") return end
     if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then
@@ -295,13 +316,24 @@ local function OpenLog(id)
         return
     end
     if not logFrame and QuestMapFrame_OpenToQuestDetails then
-        QuestMapFrame_OpenToQuestDetails(id)
+        -- (only at a quest in the log: with none named, the first one there, as our own window's key does; an empty
+        -- log, nothing. Handed nil, the game's own code errors (QuestMapFrame.lua: bad argument to SetSelectedQuest)
+        -- and leaves its "Map & Quest Log" open: the key "The classic quest log" and the tracker header's menu with
+        -- our quest window off. Release's clean-install check, 8 Dec, seen in its run)
+        local at = id and LogIndex(id) and id
+        if not at then
+            for i = 1, NumEntries() do
+                local e = Entry(i)
+                if e and not e.isHeader and e.id then at = e.id break end
+            end
+        end
+        if at then QuestMapFrame_OpenToQuestDetails(at) end
         return
     end
     if not logFrame then return end
     local index = id and LogIndex(id)  -- (no quest: just open it)
     if index then
-        if C_QuestLog and C_QuestLog.SetSelectedQuest then C_QuestLog.SetSelectedQuest(id)
+        if QL and QL.SetSelectedQuest then QL.SetSelectedQuest(id)
         elseif SelectQuestLogEntry then SelectQuestLogEntry(index) end
     end
     if not logFrame:IsShown() then ShowUIPanel(logFrame) end
@@ -340,11 +372,12 @@ end
 -- Each quest's objective spots and turn-in from QuestieDB (QuestData.lua); the
 -- game's own quest markers for quests it has nothing for here.
 local function Points(mapID)
+    local QL = ns.QuestLogPretend or C_QuestLog
     -- (a copy: QuestData keeps its table)
     local out = {}
     for id, p in pairs(ns.QuestPoints and ns.QuestPoints(mapID) or {}) do out[id] = p end
-    if C_QuestLog and C_QuestLog.GetQuestsOnMap then
-        local ok2, game = pcall(C_QuestLog.GetQuestsOnMap, mapID)
+    if QL and QL.GetQuestsOnMap then
+        local ok2, game = pcall(QL.GetQuestsOnMap, mapID)
         for _, g in ipairs(ok2 and game or {}) do
             if g.questID and g.x and not out[g.questID] then
                 out[g.questID] = { spots = { { g.x, g.y } }, turnin = { { g.x, g.y } } }
@@ -472,6 +505,18 @@ local function Collect()
     -- near keep their places instead of swapping as you walk; unknown last.
     -- (the Lab's quest routes: by the stop each comes up at)
     local sort = ns.RouteSort and ns.RouteSort() or c.sort or "distance"
+    -- (One log, 1 Dec: "own", the order you dragged the titles into, tracker.ownOrder; OneLog.lua. A
+    -- quest you have not placed comes after, nearest first. Without the Lab's file it reads as nearest first, and with
+    -- the classic log too, where nothing can be dragged; the saved value stays for a switch back: 8 Dec, the release review)
+    local own
+    if sort == "own" then
+        own = {}
+        if ns.OneLogOwnDrag and ns.OneLog and ns.OneLog() then
+            for i, id in ipairs(c.ownOrder or {}) do own[id] = i end
+        else
+            sort = "distance"
+        end
+    end
     for i, q in ipairs(out) do
         q.logPlace = i
         q.areaName = q.area or (q.spot and zoneName) or nil  -- (nil: nothing to do here)
@@ -484,7 +529,7 @@ local function Collect()
         if pa ~= pb then return pa < pb end
     end
     -- (finished quests last in their list, whatever the order, a route's too)
-    local doneLast = c.finishedLast ~= false
+    local doneLast = c.finishedLast ~= false and sort ~= "own"   -- (your own order: a finished one stays where you put it)
     table.sort(out, function(a, b)
         if doneLast and (a.complete and true or false) ~= (b.complete and true or false) then return b.complete and true or false end
         if sort == "distance" then
@@ -501,8 +546,15 @@ local function Collect()
             if n ~= nil then return n end
         elseif sort == "level" then
             if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+        elseif sort == "own" then
+            local oa, ob = own[a.id] or math.huge, own[b.id] or math.huge
+            if oa ~= ob then return oa < ob end
+            local n = Nearer(a, b)
+            if n ~= nil then return n end
         elseif sort == "route" then
-            local ra, rb = ns.RouteStepOf(a.id) or math.huge, ns.RouteStepOf(b.id) or math.huge
+            -- (the Lab's route only: a build has no ns.RouteStepOf, so a saved "route" order falls to nearest, then the log)
+            local Step = ns.RouteStepOf or function() return nil end
+            local ra, rb = Step(a.id) or math.huge, Step(b.id) or math.huge
             if ra ~= rb then return ra < rb end
             local n = Nearer(a, b)
             if n ~= nil then return n end
@@ -511,6 +563,7 @@ local function Collect()
     end)
     wipe(lastOrder)
     for i, q in ipairs(out) do lastOrder[q.id] = i end
+    if ns.Play then ns.Play("order", out, sort) end   -- (the Lab's play record: the top three, on a change; no build has it)
 
     -- In focus (Focus()): those first, under an "In focus" heading, in
     -- the order above. The rest then always get a heading of their own, so
@@ -533,7 +586,7 @@ local function Collect()
     -- capital's own map has none) goes under the zone's name; quests with no
     -- spot here under "Elsewhere" at the end. A single heading is left out:
     -- the zone name above says it already.
-    if c.groupByArea ~= false then
+    if c.groupByArea ~= false and sort ~= "own" then   -- (your own order is one list: a place's heading would break it)
         local groups, byName, rest = {}, {}, nil
         for _, q in ipairs(out) do
             local name = q.areaName
@@ -583,7 +636,14 @@ local function Collect()
             end
             g.quests[#g.quests + 1] = q
         end
-        table.sort(zones, function(a, b) return a.name < b.name end)
+        -- (One log, 6 Dec: the zones in the order you dragged their heads into, tracker.zoneOrder; a zone you
+        -- never placed after them, A-Z. OneLog.lua's ns.OneLogZoneRank; without it, or One log off, A-Z as before)
+        local rank = ns.OneLogZoneRank and ns.OneLogZoneRank()
+        table.sort(zones, function(a, b)
+            local ra, rb = rank and rank[a.name] or math.huge, rank and rank[b.name] or math.huge
+            if ra ~= rb then return ra < rb end
+            return a.name < b.name
+        end)
         for _, g in ipairs(zones) do
             for i, q in ipairs(g.quests) do
                 q.areaHead = i == 1 and g.name or nil
@@ -630,15 +690,36 @@ local function TurninAtlas()
     end
     return hasTurninAtlas and TURNIN_ATLAS or nil
 end
+-- (the "?" cut tight to its glyph out of Forever's sheet (file 1121272: the glyph at 932-949 across, 516-543 down,
+-- measured from BlizzardInterfaceArt's ObjectIconsAtlas). The atlas's own 32 px cell reaches within two rows of the
+-- icons above and below, and drawn small, the sheet's smaller copies bleed them in as a faint straight line over and
+-- under the "?". The user, 29 Nov: "I can see straight highlight lines at the top and bottom of the icons". Drawn at
+-- the cell's scale, so the "?" stands as large as before: w, h are its share of the square. Half a row in at each
+-- end: the bleed at the sheet's quarter copy, measured offline, 25 of 255 for the whole cell, 5 for this.)
+-- (kept on GAME_ICONS and worked out in Icon: this file is at Lua's 200 locals)
 
 -- a texture path, { atlas = name }, or the game's cursor art: { path, crop =
 -- { l, r, t, b }, mask = its pointer tip hidden } (QuestData.lua's specs)
-local function Icon(q, objType)
+local function Icon(q, objType, objText)
     if q.failed then return FAILED_ICON end
+    -- (the Lab's quest marks: our own sign for a quest still open, picked on the bench; Lab/ToldStroke.lua, 29 Nov)
+    if not q.complete and ns.TrackerSign then
+        -- (protected: a fault in the Lab's piece never stops the tracker drawing, 29 Nov)
+        -- (its words too: an event can be a deed ("Offer the sacrifice at the fountain") or a talk, 29 Nov)
+        local ok, mine = pcall(ns.TrackerSign, TYPE_ICONS[objType] or "event", objText)
+        if ok and mine then return mine end
+    end
     if ns.QuestieArt and ns.QuestieArt() then
         return QUESTIE_ICONS .. (q.complete and "complete" or TYPE_ICONS[objType] or "event")
     end
     if q.complete then
+        if GAME_ICONS.glyph == nil then
+            local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(TURNIN_ATLAS)
+            GAME_ICONS.glyph = (info and info.file == 1121272)
+                and { path = 1121272, crop = { 931 / 1024, 950 / 1024, 516.5 / 1024, 543.5 / 1024 }, w = 19 / 32, h = 27 / 32,
+                    dx = 1.5 / 32 } or false     -- (the glyph's middle 1.5 of the cell's 32 right of the cell's)
+        end
+        if GAME_ICONS.glyph then return GAME_ICONS.glyph end
         local atlas = TurninAtlas()
         return atlas and { atlas = atlas } or GAME_ICONS.complete
     end
@@ -661,6 +742,13 @@ local function Font(fs, key, size, flags)
     end
 end
 
+-- (the letter alone, for the log's lists: a quest in your log wears the same letter there as here, from the game's
+-- own tag. The log took it from the quest data's kind, which knows fewer: the user's shots, 30 Nov, "18D Collecting
+-- Memories" here and "18 Collecting Memories" in the log)
+function ns.QuestKindLetter(id)
+    local t = Tags(id)
+    return t.raid and "R" or t.dungeon and "D" or (t.elite or t.group) and "+" or nil
+end
 -- "[12+] " before the title, or (bare, for the level column) "12+"
 local function LevelTag(q, bare)
     local t = q.tags
@@ -718,7 +806,11 @@ local function QuestColor(q)
     if q.failed then return 1, 0.2, 0.2 end
     if Cfg().levelColors ~= false and GetQuestDifficultyColor and q.level then
         local ok, col = pcall(GetQuestDifficultyColor, q.level)
-        if ok and col and col.r then return col.r, col.g, col.b end
+        if ok and col and col.r then
+            -- (One log: the game's red calmer, as in the log's lists; OneLog.lua)
+            if ns.OneLogLevelColour then return ns.OneLogLevelColour(col.r, col.g, col.b) end
+            return col.r, col.g, col.b
+        end
     end
     return GOLD[1], GOLD[2], GOLD[3]
 end
@@ -762,9 +854,14 @@ local held, pointed, paged
 local function GlowPins(questID)
     local map = BattlefieldMapFrame
     if not (map and ns.EachPin) then return end
+    -- (named for the hover lag's record, /toldmap lag and /bfi check, desk/cards/hovering-a-quest-lags.md: "Hover:
+    -- pins lit" is the pins' glow put out and lit, "Hover: ground told" the call that tells the quest ground. Names
+    -- only, 30 Nov: nothing here is changed until the record has said which piece is slow)
+    local t0 = debugprofilestop and ns.CostAdd and debugprofilestop()
     for pin in pairs(lit) do pcall(HoldHighlight, pin, false) end
     wipe(lit)
     local focus = Focus()
+    if t0 then ns.CostAdd("Hover: pins lit", t0) t0 = debugprofilestop() end
     -- the same on quest ground (QuestGround.lua): each lit quest and why
     if ns.QuestGroundLight then
         local s = {}
@@ -780,21 +877,66 @@ local function GlowPins(questID)
         for id in pairs(focus) do St(id, "focus") end
         ns.QuestGroundLight(s)
     end
-    if not (questID or held or pointed or paged or next(focus)) then return end
+    if t0 then ns.CostAdd("Hover: ground told", t0) t0 = debugprofilestop() end
+    -- (the Lab's quest marks: the quest you are on, once complete, keeps its turn-in glowing. The user, 29 Nov: "I think
+    -- a completed Q picked should have mark too. A glow is fine")
+    local doneLead = ns.ToldDoneLead and ns.ToldDoneLead() or nil
+    if not (questID or held or pointed or paged or doneLead or next(focus)) then return end
     ns.EachPin(map, function(pin, template)
         local id = ((template == "QuestPinTemplate" or template == "BFIQuestPOIPinTemplate") and pin.questID)
             or (template == "BFIQuestiePinTemplate" and (pin.bfiGroup == "spots" or pin.bfiGroup == "turnins")
                 and pin.questId)
-        if id and (id == questID or id == held or id == pointed or id == paged or focus[id]) then
+        if id and (id == questID or id == held or id == pointed or id == paged or id == doneLead or focus[id]) then
             if pcall(HoldHighlight, pin, true) then lit[pin] = true end
         end
     end)
+    if t0 then ns.CostAdd("Hover: pins lit", t0) end
 end
 
 local highlighted
-local function HighlightOnMap(questID)
+-- (the light waits a tenth of a second for the pointer to rest, and one quest's leave never puts out the next one's
+-- light. The user, 30 Nov: "Hovering quest titles lags me". Every title the pointer crossed lit the map and put it
+-- out again, two relights of the quest ground a title (QuestGround.lua's Relight, and Quest marks' spots and hatching
+-- since that day); run down a list of 17 that is 34 in a second. Now none until it rests, then one. `was`: a leave
+-- names the quest it leaves, and does nothing when another has taken the light since)
+function ns.TrackerGlowSoon(full)
+    local n = (ns.glowSerial or 0) + 1
+    ns.glowSerial = n
+    ns.glowFull = ns.glowFull or full
+    local function Go()
+        if ns.glowSerial ~= n then return end
+        local all = ns.glowFull
+        ns.glowFull = nil
+        pcall(GlowPins, highlighted)
+        if all then ns.TrackerPointNow() end
+    end
+    if not (C_Timer and C_Timer.After) then return Go() end
+    C_Timer.After(0.1, Go)
+end
+local function HighlightOnMap(questID, was)
+    if questID == nil and was and highlighted ~= was then return end
+    if highlighted == questID then return end
     highlighted = questID
-    pcall(GlowPins, questID)
+    ns.TrackerGlowSoon(true)
+end
+-- (what a title under the pointer does besides the pins' glow, at the rest too)
+function ns.TrackerPointNow()
+    local questID = highlighted
+    -- (the Lab's quest marks: the quest pointed at here is drawn as the panel's while pointed at, 29 Nov)
+    -- (named for the hover lag's record, as GlowPins' parts above: "Hover: pen told" and "Hover: map's own
+    -- highlight", the event the game's and our map layers answer)
+    local t0 = debugprofilestop and ns.CostAdd and debugprofilestop()
+    -- (the tracker puts out only its own. 7 Dec, Quest marks' find, read in code: a title left, and within the tenth
+    -- of a second the pointer on another quest in the log, on a pin or on the map's marks; that hover had already
+    -- pointed (As told's wrap of ns.HoverQuestGlow, or the map's own ticker), and this late pass cleared it, so the
+    -- quest under the pointer lost its marks until the pointer moved. A field, not a local: this chunk is at 200)
+    if ns.ToldPoint and (questID or ns.toldPointed == ns.trackerToldPoint) then
+        -- (the same quest left here and met again in the log, the marks on: it stays pointed at)
+        local stay = not questID and pointed and pointed == ns.toldPointed and ns.ToldMapOn and ns.ToldMapOn("on")
+        if not stay then pcall(ns.ToldPoint, questID) end
+    end
+    ns.trackerToldPoint = questID
+    if t0 then ns.CostAdd("Hover: pen told", t0) t0 = debugprofilestop() end
     local map = BattlefieldMapFrame
     if not (map and map.TriggerEvent) or InCombatLockdown() then return end
     questID = questID or paged  -- (the open page's areas stay lit after a hover)
@@ -803,10 +945,13 @@ local function HighlightOnMap(questID)
     else
         pcall(map.TriggerEvent, map, "ClearHighlightedQuestID")
     end
+    if t0 then ns.CostAdd("Hover: map's own highlight", t0) end
 end
 -- (pins drawn again while you hover: they glow too)
 function ns.TrackerRefreshGlow()
-    if highlighted or held or pointed or paged or next(Focus()) then pcall(GlowPins, highlighted) end
+    if highlighted or held or pointed or paged or next(Focus()) or next(lit) or (ns.ToldDoneLead and ns.ToldDoneLead()) then
+        pcall(GlowPins, highlighted)
+    end
 end
 -- a quest in focus, or out of it again (the quest window's Focus button);
 -- into focus tracks it too, out of focus leaves it tracked
@@ -856,6 +1001,10 @@ function ns.FindQuestOnMap(id, grown)
     end
     if not map:IsShown() and ToggleBattlefieldMap then ToggleBattlefieldMap() end
     if not map:IsShown() then return end
+    -- (a dungeon's map looked at from outside covers the map it goes to: shut first. The user, 6 Dec, of "show quest
+    -- giver on the map" from the Hall of Thanes: "it stays on dungeon map in the worldmap. So i need to leftclick out of
+    -- it, then it shows in the correct position on the correct map")
+    if ns.DungeonPreviewing and ns.DungeonPreviewing() and ns.EndDungeonPreview then ns.EndDungeonPreview() end
     if ns.BrowseTo then ns.BrowseTo(m) else map:SetMapID(m) end
     held = id
     pcall(GlowPins, highlighted)
@@ -876,7 +1025,7 @@ end
 function ns.HoverQuestGlow(questID)
     if pointed == questID then return end
     pointed = questID
-    pcall(GlowPins, highlighted)
+    ns.TrackerGlowSoon()   -- (after a rest, as the tracker's own titles: above)
 end
 
 -- the list's lines (on the scrolling content)
@@ -906,6 +1055,11 @@ local function Row(i)
             if button == "RightButton" and ns.RouteStepMenu then ns.RouteStepMenu(self.routeStop) end
             return
         end
+        -- (One log: a quest still to take: its page in the log, or its menu)
+        if self.take then
+            if ns.OneLogTakeClick then ns.OneLogTakeClick(self.take, button) end
+            return
+        end
         -- a sub-zone heading: its quests folded away under it, or shown again
         if self.kind == "area" and self.area then
             local c = Cfg()
@@ -922,17 +1076,60 @@ local function Row(i)
         end
         local q = self.quest
         if not q then return end
+        -- (the Lab's quest marks, Lab/ToldStroke.lua: a click on a quest's icon shows its spots on the map, again puts
+        -- them away. The user, 30 Nov: "click icon in tracker and it shows". Off, or not on the icon: nil, and on as before)
+        if button == "LeftButton" and not IsModifierKeyDown() and ns.ToldIconClick and self.kind == "quest"
+           and self.icon and self.icon:IsShown() and ns.ToldOverIcon and ns.ToldOverIcon(self.icon) and ns.ToldIconClick(q.id) then
+            return
+        end
+        -- (One log: Shift and right-click shows or hides this quest's objectives, as in the log; one fold, the
+        -- log follows it. The user, 29 Nov: "Write the shift+rightclick into the tracker too")
+        if button == "RightButton" and IsShiftKeyDown() and ns.OneLog and ns.OneLog() then
+            local c = Cfg()
+            c.folded = c.folded or {}
+            c.folded[q.id] = not c.folded[q.id] or nil
+            ns.UpdateTracker(true)
+            if ns.WorldPanelChanged then pcall(ns.WorldPanelChanged) end
+            return
+        end
+        -- (the Lab's quest marks: a right click on the icon puts the quest's marks back to rest. The user, 1 Dec:
+        -- "Right click always back to rest." At rest already, or not on the icon: nil, and the menu as ever)
+        if button == "RightButton" and not IsModifierKeyDown() and ns.ToldIconRest and self.kind == "quest"
+           and self.icon and self.icon:IsShown() and ns.ToldOverIcon and ns.ToldOverIcon(self.icon) and ns.ToldIconRest(q.id) then
+            return
+        end
         if button == "RightButton" then
             -- its menu (Controls' quill menu): its page in the quest log (the quest
             -- window, or the game's when that's off), and find it on the map
             local id = q.id
             local items = {
-                { "quest details", function()
-                    if ns.db.questlog.shown then ns.ShowQuestWindow(id) else OpenLog(id) end
-                end },
+                -- (ns.OpenQuest, below: the new log where it is picked, else as before. The user, 27 Nov: "Quest
+                -- details" from the tracker "opens the old log even if the new one is switched on")
+                -- (One log: said as the quest panel says it, 28 Nov)
+                { (ns.OneLog and ns.OneLog()) and "open quest in the log" or "quest details", function() ns.OpenQuest(id) end },
             }
+            -- (the quest panel is closed: this asks it back, on this quest. The log's page says it the same.
+            -- AsToldPanel.lua's Shut, 30 Nov)
+            if ns.ToldPanelIsShut and ns.ToldPanelIsShut() and ns.ToldPanelOpen and not q.untracked then
+                items[#items + 1] = { "read on the panel", function() ns.ToldPanelOpen(id) end }
+            end
             if ns.FindQuestOnMap then items[#items + 1] = { "find on map", function() ns.FindQuestOnMap(id) end } end
+            -- (One log: its objectives, in the log's menu's words; the sign at the title's end does the
+            -- same under the pointer, OneLog.lua. 30 Nov)
+            if ns.OneLog and ns.OneLog() and not q.untracked then
+                local c = Cfg()
+                items[#items + 1] = { (c.folded and c.folded[id]) and "show objectives" or "hide objectives", function()
+                    c.folded = c.folded or {}
+                    c.folded[id] = not c.folded[id] or nil
+                    ns.UpdateTracker(true)
+                    if ns.WorldPanelChanged then pcall(ns.WorldPanelChanged) end
+                end }
+            end
             items[#items + 1] = { ns.IsFocused(id) and "unfocus quest" or "focus quest", function() ns.ToggleFocus(id) end }
+            -- (the Lab's quest marks: while any quest's dots or hatching are kept on the map, one row rests them all)
+            if ns.ToldBlendAnyKept and ns.ToldBlendAnyKept() then
+                items[#items + 1] = { "all marks at rest", function() ns.ToldBlendRestAll() end }
+            end
             -- (a quest the found notes name: its dungeon's "before we go" page)
             local page = ns.NotebookQuestPage and ns.NotebookQuestPage(id)
             if page then items[#items + 1] = { "open in the found notes", function() ns.OpenNotebook(page, nil, true) end } end
@@ -946,9 +1143,9 @@ local function Row(i)
             ToggleWatch(q.id)  -- (untracked, it leaves the list)
             ns.UpdateTracker(true)
         elseif ns.TrackerPick and ns.TrackerPick(q.id) then
-            return  -- (the Lab, Lab/OneLog.lua: it was not the quest you are on, and now it is. No build has it.)
+            return  -- (OneLog.lua: it was not the quest you are on, and now it is.)
         elseif Cfg().click == "details" and ns.ShowQuestWindow then
-            ns.ShowQuestWindow(q.id)
+            if ns.TrackerLogNew() then ns.OpenQuest(q.id) else ns.ShowQuestWindow(q.id) end   -- (the new log picked: its page)
         elseif Cfg().click == "map" and not GamepadUI() then
             OpenOnMap(q.id)
         else
@@ -964,21 +1161,76 @@ local function Row(i)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             GameTooltip:AddLine(self.text:GetText() or "")
             ns.Hints({ { "Click", self.kind == "area" and "fold its quests away, or show them again"
-                or "show/hide. Click quest title to track it." } })
+                or "show/hide. Click quest title to track it." },
+                -- (One log: another zone's head is dragged up or down, OneLog.lua)
+                (self.zoneHead and self.oneDrag) and { "Drag", "move the zone up or down" } or nil })
             GameTooltip:Show()
             return
         end
-        if self.kind ~= "quest" then return end
-        self.text:SetTextColor(1, 1, 1)
-        HighlightOnMap(self.quest and self.quest.id)
+        -- (One log: a quest's whole box answers as its title, its objective lines too: the title row is
+        -- found and lit. The user, 29 Nov: "Hovering anywhere on a quests highlighted area in the tracker, its
+        -- \"line\" or \"box\" if you will, should count the same as a hover on the title. This includes its icon")
+        local t = self
+        if self.kind == "objective" and self.quest and self.wholeBox then
+            for _, o in ipairs(rows) do
+                if o.kind == "quest" and o.quest == self.quest and o:IsShown() then t = o break end
+            end
+        end
+        if t.kind ~= "quest" then return end
+        -- (One log, OneLog.lua: the log's soft band and the title a shade up)
+        if not (ns.TrackerLight and ns.TrackerLight(t, true)) then t.text:SetTextColor(1, 1, 1) end
+        HighlightOnMap(t.quest and t.quest.id)
+        -- (One log, 1 Dec: who in the party has it too, in words; the dots after the title say how many)
+        local with = t.quest and ns.OneLogPartyLine and ns.OneLogPartyLine(t.quest.id)
+        if with then
+            GameTooltip:SetOwner(t, "ANCHOR_LEFT")
+            GameTooltip:SetText(with, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
     end)
     r:SetScript("OnLeave", function(self)
-        if self.kind == "quest" and self.color then self.text:SetTextColor(unpack(self.color)) end
-        if self.kind == "quest" then HighlightOnMap(nil) end
         GameTooltip:Hide()
+        local t = self
+        if self.kind == "objective" and self.quest and self.wholeBox then
+            for _, o in ipairs(rows) do
+                if o.kind == "quest" and o.quest == self.quest and o:IsShown() then t = o break end
+            end
+        end
+        if t.kind ~= "quest" then return end
+        local function Off()
+            if not (ns.TrackerLight and ns.TrackerLight(t, false)) and t.color then t.text:SetTextColor(unpack(t.color)) end
+            HighlightOnMap(nil, t.quest and t.quest.id)
+        end
+        -- (from one line of the box to the next is one hover: the map's light is not put out and lit again)
+        if self.wholeBox and C_Timer then
+            C_Timer.After(0, function()
+                for _, o in ipairs(rows) do
+                    if o:IsShown() and o.quest == t.quest and o.wholeBox and o:IsMouseOver() then return end
+                end
+                Off()
+            end)
+        else
+            Off()
+        end
     end)
     rows[i] = r
     return r
+end
+
+-- A quest pointed at in the quest panel (AsToldPanel.lua): its title here lights as under the tracker's own mouse.
+-- nil lets it go. (A field, not a local: this file's main chunk is at Lua's 200.) The user, 28 Nov: "When hovering a title in the panel, the trackers own styled hoverhighlight should trigger on the relevant quest, shown in the tracker, when hovered on the panel"
+function ns.TrackerPanelHover(id)
+    if ns.trackerLitByPanel == id then return end
+    ns.trackerLitByPanel = id
+    for _, r in ipairs(rows) do
+        if r.kind == "quest" and r.quest and r.color and r:IsShown() then
+            if id and r.quest.id == id then
+                if not (ns.TrackerLight and ns.TrackerLight(r, true)) then r.text:SetTextColor(1, 1, 1) end
+            elseif not r:IsMouseOver() then
+                if not (ns.TrackerLight and ns.TrackerLight(r, false)) then r.text:SetTextColor(unpack(r.color)) end
+            end
+        end
+    end
 end
 
 -- The tracker's text by kind ("header", "area" / "untracked", "quest",
@@ -1043,6 +1295,10 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
     extra = extra or {}
     row.kind, row.quest, row.color = kind, quest, color
     row.area, row.routeStop = nil, extra and extra.route
+    row.take = extra.take   -- (One log: a quest still to take, noted from the log)
+    row.takeHead = extra.takeHead   -- (One log: the label over them, how many; OneLog.lua dresses it)
+    row.text:SetAlpha(1)   -- (full strength: One log dims another zone's head, OneLog.lua's HeadAsLog)
+    row.zoneHead = extra.zoneHead   -- (another zone's head: its name; One log drags it up or down)
     row.flashKey, row.countColor = extra.flashKey, extra.countColor or color
     local c = Cfg()
     local font, size, flags = TextFor(kind)
@@ -1054,16 +1310,23 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
     if extra.level then
         Font(row.lvl, font, size, flags)
         row.lvl:ClearAllPoints()
-        row.lvl:SetPoint("TOPLEFT", indent, 0)
         row.lvl:SetWidth(0)
+        -- (the digits right-aligned in the column, so a 9 stands under the 2 of a 12; a tag after them (+, D, R) sticks
+        -- out. The user, 27 Nov: "Singledigit is placed in the first slot. This mismatches with doubledigit numbers")
+        local pad, digits = 0, tostring(extra.level):match("^%d+")
+        if digits and extra.levelW then
+            row.lvl:SetText(digits)
+            pad = math.max(0, extra.levelW - 3 - math.ceil(row.lvl:GetStringWidth()))
+        end
         row.lvl:SetText(extra.level)
+        row.lvl:SetPoint("TOPLEFT", indent + pad, 0)
         -- (wider than the column, a tagged one: this line's title moves along)
-        local w = math.max(extra.levelW, math.ceil(row.lvl:GetStringWidth()) + 3)
+        local w = math.max(extra.levelW - pad, math.ceil(row.lvl:GetStringWidth()) + 3)
         row.lvl:SetWidth(w)
         local lc = extra.levelColor or color
         row.lvl:SetTextColor(lc[1], lc[2], lc[3])
         row.lvl:Show()
-        x = indent + w
+        x = indent + pad + w
     else
         row.lvl:Hide()
     end
@@ -1088,6 +1351,9 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
         row.icon:SetSize(s, s)
         local masked, e = false, nil
         if type(icon) == "table" and icon.atlas then
+            -- (a reused row keeps the last icon's crop: Forever's SetAtlas leaves it, and the "?" came out as a yellow
+            -- blob, a sign's eighth of it. The user, 29 Nov: "it looks like a super cropped and zoomed version of it")
+            row.icon:SetTexCoord(0, 1, 0, 1)
             row.icon:SetAtlas(icon.atlas)
         elseif type(icon) == "table" then
             e = icon.crop or { 0, 1, 0, 1 }
@@ -1099,11 +1365,19 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
             row.icon:SetTexCoord(0, 1, 0, 1)
         end
         ns.CursorMask(row, row.icon, masked, e and e[2], e and e[4])
+        row.iconSpec = icon             -- (what it shows: the Lab's shadow under it draws the same, OneLog.lua)
         row.icon:ClearAllPoints()
         -- centred on the first line's letters: a line is a little taller than
         -- the font size, the letters sit low in it
-        row.icon:SetPoint("RIGHT", extra.level and row.lvl or row.text, "TOPLEFT", -3,
-            -size / 2 - math.floor(size * 0.2 + 0.5))
+        -- (at the column's start, not the level's: a short level now stands further right, its icon stays put)
+        local ix, iy = (extra.level and indent or x) - 3, -size / 2 - math.floor(size * 0.2 + 0.5)
+        if type(icon) == "table" and icon.w then
+            -- (a glyph cut out of its square (the "?"): its share of the square, where it stood in it)
+            row.icon:SetSize(s * icon.w, s * icon.h)
+            row.icon:SetPoint("CENTER", row, "TOPLEFT", ix - s / 2 + s * (icon.dx or 0), iy)
+        else
+            row.icon:SetPoint("RIGHT", row, "TOPLEFT", ix, iy)
+        end
         row.icon:Show()
     else
         row.icon:Hide()
@@ -1124,8 +1398,9 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
     else
         row.rule:Hide()
     end
-    if kind == "quest" and row:IsMouseOver() then
-        row.text:SetTextColor(1, 1, 1)  -- (still under the mouse: still lit)
+    if kind == "quest" and (row:IsMouseOver() or (quest and ns.trackerLitByPanel == quest.id)) then
+        -- (still under the mouse, or the quest panel's: still lit)
+        if not (ns.TrackerLight and ns.TrackerLight(row, true)) then row.text:SetTextColor(1, 1, 1) end
     else
         row.text:SetTextColor(color[1], color[2], color[3])
     end
@@ -1137,6 +1412,10 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
     -- a soft band under the words, so they read with no background: the text, and the count on its own,
     -- nothing under the icons or the gap between (the level column counts as text)
     local shade = c.textShade or 0
+    -- (One log: together with the panel the tracker lies on its glass, no band under the words. The user, 29
+    -- Nov: "When tracker is attached, its letters backdrop still show ... maybe we dont need that")
+    -- (and since 1 Dec on its own too: the free tracker lies on that glass wherever it stands)
+    if ns.OneLogTrackerOnGlass and ns.OneLogTrackerOnGlass() then shade = 0 end
     if shade > 0 and text ~= "" then
         local from = extra.level and indent or x
         Band(row, 1, from, x - from + math.min(row.text:GetStringWidth(), row.text:GetWidth()), hgt, shade)
@@ -1152,12 +1431,18 @@ local function Line(i, y, width, kind, text, color, quest, icon, indent, extra)
     -- only the text itself answers the mouse (the tooltip, the clicks): a
     -- quest's title, a sub-zone heading
     local live = kind == "quest" or kind == "area" or row.routeStop ~= nil
-    row:EnableMouse(live)
-    if live then
+    -- (One log: a quest's whole box, its icon, its title across the row and its objective lines, answers as
+    -- the title: OnEnter above. The user, 29 Nov)
+    row.wholeBox = quest and (kind == "quest" or kind == "objective") and ns.OneLog and ns.OneLog() and true or nil
+    live = live or row.wholeBox
+    row:EnableMouse(live and true or false)
+    if row.wholeBox then
+        row:SetHitRectInsets(0, 0, 0, 0)
+    elseif live then
         local tw = math.min(row.text:GetStringWidth(), row.text:GetWidth())
         row:SetHitRectInsets(indent, math.max(0, width - x - tw), 0, 0)
     end
-    -- (the Lab's pencil, Lab/OneLog.lua: a stroke through what is done, a line under the quest you are on)
+    -- (the Lab's pencil, OneLog.lua: a stroke through what is done, a line under the quest you are on)
     if ns.TrackerLineMore then pcall(ns.TrackerLineMore, row, kind, quest, extra) end
     row:Show()
     return y + hgt + (c.lineGap or 1)
@@ -1222,8 +1507,17 @@ local function Place()
         frame:SetFrameStrata(map:GetFrameStrata())
         frame:SetScale(ns.MapScale())  -- (as big as the map's own text)
         frame:SetWidth(c.width or 220)
+        -- (One log: the panel hung under it, as wide as the panel's glass, one column. OneLog.lua)
+        if ns.OneLogTrackerWidth then
+            local ok, w = pcall(ns.OneLogTrackerWidth, frame)
+            if ok and w then frame:SetWidth(w) end
+        end
         local p = c.pos
-        if p then
+        -- (One log: hung under the quest panel, OneLog.lua)
+        local docked = ns.OneLogDockTracker and select(2, pcall(ns.OneLogDockTracker, frame)) == true
+        if docked then
+            -- (placed by the dock)
+        elseif p then
             local s = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
             frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x * s, p.y * s)
         elseif c.startAt == "minimap" and Minimap:GetRight() then
@@ -1266,7 +1560,10 @@ local function Place()
     -- on its own: moved by dragging its edges (and the zone name), resized
     -- by the corner grip
     frame:EnableMouse(c.detached)
-    if frame.grip then frame.grip:SetShown(c.detached and not c.locked) end
+    -- (One log: together with the quest panel the pair sizes itself, no grip. OneLog.lua. The user, 29 Nov:
+    -- "the trackers resize grip and function doesnt make sense when attached")
+    local together = ns.OneLogTogether and ns.OneLogTogether()
+    if frame.grip then frame.grip:SetShown(c.detached and not c.locked and not together) end
 end
 
 -- the zone name over its gold rule, and the fold button: fixed at the top
@@ -1279,9 +1576,12 @@ local function DrawHeader(width)
     Font(header.fold, font, size + 2, flags)
     header.fold:SetText(c.collapsed and "+" or "-")
     header.fold:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    header:SetWidth(width)
+    header.rule:SetShown(c.headerArt ~= false)
+    -- (One log, OneLog.lua: the zone's name engraved as the log's heads)
+    if ns.TrackerHeadMore then pcall(ns.TrackerHeadMore, header, zoneName, zoneCount, curZone) end
     local h = math.max(header.text:GetStringHeight(), size) + 5
     header:SetSize(width, h)
-    header.rule:SetShown(c.headerArt ~= false)
     return h
 end
 
@@ -1294,8 +1594,27 @@ local function ScrollTo(y)
         if r:IsShown() and r.top then
             local whole = viewH <= 1 or (r.top >= scrollY - 0.5 and r.bottom <= scrollY + viewH + 0.5)
             r:SetAlpha(whole and 1 or 0)
+            -- (its light lies on a frame of its own, past the list's edge (OneLog.lua's gold glow; Quest marks'
+            -- pin halo did too, until the user chose the tick the same evening), so it stayed while the line itself
+            -- was gone, until 20 px past the list. The user, 30 Nov, of the tracker made short by its divider: "Glow
+            -- stays longer than title and icon when scrolling down". Its own strength is kept and given back,
+            -- whichever way this client counts a texture's alpha. A new light on a frame of its own joins here.)
+            do
+                local g = r.oneGlow
+                if g and g.SetAlpha then
+                    if not whole and not g.cutWas then
+                        g.cutWas = g:GetAlpha() or 1
+                        g:SetAlpha(0)
+                    elseif whole and g.cutWas then
+                        g:SetAlpha(g.cutWas)
+                        g.cutWas = nil
+                    end
+                end
+            end
         end
     end
+    -- (One log, together with the panel: a small arrow where more lines lie above or below)
+    if ns.OneLogScrollMarks then pcall(ns.OneLogScrollMarks, frame, scroll, scrollY, math.max(0, contentH - viewH)) end
 end
 
 -- The game's own quest tracker, hidden while ours shows (tracker.hideGameTracker).
@@ -1351,10 +1670,11 @@ end
 -- blizz-tracker back is ok temporarily". Read only: IsShown and the watch count run none of the game's Lua.)
 local stuckTold = false
 local function CheckGameTrackerBack()
+    local QL = ns.QuestLogPretend or C_QuestLog
     local f = _G.ObjectiveTrackerFrame
     if not f or gameHidden then return end
     if f:IsShown() then stuckTold = false return end
-    local n = C_QuestLog and C_QuestLog.GetNumQuestWatches and C_QuestLog.GetNumQuestWatches() or 0
+    local n = QL and QL.GetNumQuestWatches and QL.GetNumQuestWatches() or 0
     if n > 0 and not stuckTold then
         stuckTold = true
         ns.Log("The game's quest tracker comes back after /reload.")
@@ -1417,8 +1737,13 @@ local function Draw()
     if not want then return end
 
     -- background and border (the map's own, or the map border's styles)
-    frame:SetBackdropColor(0, 0, 0, c.bgAlpha or 0)
+    -- (One log, 1 Dec: free, it lies on One log's glass, the panel's and the log's; no background or border of
+    -- its own over that. OneLog.lua)
+    local glassed = ns.OneLogTrackerOnGlass and ns.OneLogTrackerOnGlass()
+    frame:SetBackdropColor(0, 0, 0, glassed and 0 or (c.bgAlpha or 0))
     if ns.DressBorder then ns.DressBorder(edge, frame, BorderSpec()) end
+    if glassed then edge:Hide() elseif frame.oneGlassed then edge:Show() end
+    frame.oneGlassed = glassed or nil
     -- (the pieces a join hid, back: the same backdrop set again doesn't remake
     -- them, so detached it stayed open until a /reload)
     for _, keys in pairs(FACING) do
@@ -1445,8 +1770,12 @@ local function Draw()
     -- tracker, and a few pixels more
     local _, inside = BorderReach()
     local pad = math.max(PAD, inside + 4)
+    frame.onePad = pad   -- (One log: the panel hung under it tucks into this, OneLog.lua)
+    -- (the dungeon panel, DungeonPanel.lua: joined, it is this column's first section; the tracker leaves it
+    -- room at its top, and its own lines start under it. ns.TrackerRoomMoved follows the room as it eases)
+    local room = ns.TrackerRoom and ns.TrackerRoom(frame) or 0
     header:ClearAllPoints()
-    header:SetPoint("TOPLEFT", pad, -pad)
+    header:SetPoint("TOPLEFT", pad, -pad - room)
     -- (the list reaches a band's end cap past its rows on both sides, so the shade fades
     -- out before a heading and past the counts, not cut off by the scroll; the rows sit
     -- CAP in from the content's left, where they always were on screen)
@@ -1478,13 +1807,34 @@ local function Draw()
         measure:SetText("88")
         lvlW = math.ceil(math.max(widest, measure:GetStringWidth())) + 3
     end
+    -- (an icon is the title's size + 6, centred a little low on its letters (Line), so it reaches past the title row
+    -- above and below. iconLow: how far down the last icon reaches; the next icon, or a heading, starts below it.
+    -- The user, 27 Nov: "Icons on the left of tracker often overlap with subzone names", then, of quests close
+    -- together, "icons overlapping")
+    local iconLow = 0
     -- a quest's title line: "[12+] Title", or the level in its column
     local function QuestLine(y, q, color, icon)
+        if icon and c.icons ~= false then
+            local _, s = TextFor("quest")
+            local r = math.floor(s * 0.2 + 0.5)
+            y = math.max(y, iconLow + 4 - r)     -- (its top, y + r - 3, a pixel under the last one's foot)
+            iconLow = y + s + r + 3
+        end
         n = n + 1
         if not lvlW then return Line(n, y, width, "quest", LevelTag(q) .. q.title, color, q, icon, gutter) end
         local title = (c.goldTitles and not q.failed and not q.untracked) and GOLD or color
-        return Line(n, y, width, "quest", q.title, title, q, icon, gutter,
-            { level = LevelTag(q, true), levelColor = color, levelW = lvlW })
+        -- (One log, 1 Dec: the level's colour on the level, the name in one calm ink; OneLog.lua)
+        if title == color and not q.untracked and ns.OneLogNameInk then title = ns.OneLogNameInk(q.failed) or color end
+        -- (One log, 1 Dec: a quest just taken is written in, OneLog.lua's pencil. Its moment starts
+        -- with its first line here, not at the event: the log has it a little later)
+        local key, at = q.id .. ":new", ns.trackerNew and ns.trackerNew[q.id]
+        if at then
+            ns.trackerNew[q.id] = nil
+            if GetTime() - at < 6 and c.flashProgress ~= false then flashAt[key] = GetTime() end
+        end
+        -- (and a dot a party member who has the quest too, after its name: OneLog.lua, 1 Dec)
+        return Line(n, y, width, "quest", q.title .. (ns.OneLogPartyDots and ns.OneLogPartyDots(q.id) or ""), title, q, icon, gutter,
+            { level = LevelTag(q, true), levelColor = color, levelW = lvlW, flashKey = key })
     end
     -- headings: quiet (small capitals, dimmer, a thin rule after) or as before;
     -- other zones' names in gold
@@ -1492,7 +1842,13 @@ local function Draw()
     local function Heading(y, kind, text, zone)
         n = n + 1
         local color = zone and GOLD or quiet and AREA_DIM or AREA_GOLD
-        return Line(n, y, width, kind, quiet and text:upper() or text, color, nil, nil, 0, { rule = quiet })
+        -- (the soft band under its words, textShade, reaches 5 px above the row (Band) and darkened the foot of the
+        -- icon above: the user, 27 Nov, "the lowest "?" getting pixels cut in the bottom by the header under it")
+        y = math.max(y, iconLow + 1 + ((c.textShade or 0) > 0 and 5 or 0))
+        y = Line(n, y, width, kind, quiet and text:upper() or text, color, nil, nil, 0,
+            { rule = quiet, zoneHead = type(zone) == "string" and zone or nil })
+        iconLow = math.max(iconLow, y + 2)   -- (an icon under it starts 3 px below its letters)
+        return y
     end
     -- the quests here you don't track: one folded line, "Not tracked (3)";
     -- unfolded, greyed titles to click and track (tracker.showUntracked).
@@ -1510,6 +1866,8 @@ local function Draw()
         return y
     end
     local y = 6   -- (the band's room, above)
+    -- (One log: the air above a zone's head and the quests-to-take label; nil, One log off: as before)
+    local air = ns.OneLogHeadAir and ns.OneLogHeadAir()
     if not c.collapsed then
         -- (the Lab's quest routes: the next stops, over the quests)
         for _, l in ipairs(ns.RouteLines and ns.RouteLines() or {}) do
@@ -1517,7 +1875,9 @@ local function Draw()
             y = Line(n, y, width, l.kind, l.text, l.color, nil, nil, l.indent or 0, { route = l.stop })
         end
         if n > 0 then y = y + (c.questGap or 6) + 8 end   -- (a clear gap under the route, the user 2026-11-08)
-        if hereCount == 0 then
+        -- (One log: no line for it, the zone's head says it, dim and with no "0", OneLog.lua's
+        -- TrackerHeadMore. The user, 7 Dec, to "The empty zone is one quiet line": "yes please")
+        if hereCount == 0 and not (ns.OneLog and ns.OneLog()) then
             n = n + 1
             y = Line(n, y, width, "none", "No tracked quests here", GREY, nil, nil, 0)
         end
@@ -1539,22 +1899,36 @@ local function Draw()
             if q.areaHead then area = q.areaHead end
             local away = area and foldedAreas[area]
             if q.areaHead then
-                if n > 0 then y = y + (c.questGap or 6) end
+                if q.zoneHead and air then
+                    -- (One log: the same air above every zone's head, from the foot of the line above (the
+                    -- header's letters' over the first) to the head's letters, a pixel into its row. OneLog.lua)
+                    -- (right under a folded zone's head: closer, so folded zones lie as a list. The user, 7 Dec:
+                    -- "They are spaced far when minimized. we can compact that abit to save footprint")
+                    local above = n > 0 and rows[n]
+                    local shut = above and above.kind == "area" and above.zoneHead and above.area and foldedAreas[above.area]
+                    y = (above and above.bottom or -4) + (shut and ns.OneLogHeadAir(true) or air) - 1
+                elseif n > 0 then y = y + (c.questGap or 6) end
                 local text = away and string.format("%s (%d)", q.areaHead, counts[q.areaHead]) or q.areaHead
-                y = Heading(y, "area", text, q.zoneHead)
+                y = Heading(y, "area", text, q.zoneHead and q.areaHead)   -- (another zone's: its name)
                 rows[n].area = q.areaHead
             elseif i > 1 and not away then
                 y = y + (c.questGap or 6)
             end
             if not away then
+                -- (One log: every thing it asks finished is done, though the game has not said so yet:
+                -- its objectives fold into the way back and its title is struck. OneLog.lua)
+                if ns.TrackerDone and not q.complete then
+                    local ok, done = pcall(ns.TrackerDone, q)
+                    if ok and done then q.complete, q.doneByAsks = true, true end
+                end
                 local objs = q.objs or {}
                 -- the icon goes by the first objective still to do
-                local objType
+                local objType, objText
                 for _, o in ipairs(objs) do
-                    if not o.finished then objType = o.type break end
+                    if not o.finished then objType, objText = o.type, o.text break end
                 end
                 local r, g, b = QuestColor(q)
-                y = QuestLine(y, q, { r, g, b }, Icon(q, objType))
+                y = QuestLine(y, q, { r, g, b }, Icon(q, objType, objText))
                 if not c.folded[q.id] then
                     if q.complete then
                         n = n + 1
@@ -1573,7 +1947,7 @@ local function Draw()
                                     -- the name at the left, its count (or a tick) at the right
                                     local name, count = SplitObjective(o.text or "")
                                     if o.finished and c.doneCount == "tick" then count = TICK end
-                                    -- (the Lab, Lab/OneLog.lua: how many it asks, and your tally strokes)
+                                    -- (OneLog.lua: how many it asks, and your tally strokes)
                                     if ns.TrackerObjective then name, count = ns.TrackerObjective(name, count, o.finished) end
                                     y = Line(n, y, width, "objective", name, color, q, nil, gutter + 4,
                                         { count = count, flashKey = key, done = o.finished })
@@ -1588,6 +1962,23 @@ local function Draw()
             end
         end
         if not untrackedDone then y = Untracked(y) end
+        -- (One log, 1 Dec: quests you mean to take, noted from the log, whose giver stands in this zone:
+        -- the name in the links' brass, who has it under it. OneLog.lua)
+        local take = ns.OneLogToTake and ns.OneLogToTake()
+        -- (over them their label, "NOT TAKEN YET  3", with a zone's head's air above it; OneLog.lua dresses it)
+        local labelled = air and take and #take > 0
+        if labelled then
+            n = n + 1
+            y = Line(n, (n > 1 and rows[n - 1].bottom or -4) + air, width, "none", "Not taken yet", GREY, nil, nil, 11,
+                { takeHead = #take })
+        end
+        for i, t in ipairs(take or {}) do
+            n = n + 1
+            y = Line(n, y + ((i == 1 and not labelled) and 6 or 2), width, "quest", t.title, t.color, nil, nil, gutter,
+                lvlW and t.level and { level = t.level, levelColor = t.levelColor, levelW = lvlW, take = t.id } or { take = t.id })
+            n = n + 1
+            y = Line(n, y, width, "objective", t.from, GREY, nil, nil, gutter + 4, { take = t.id })
+        end
     end
     for i = n + 1, #rows do rows[i]:Hide() end
     contentH = y
@@ -1596,13 +1987,123 @@ local function Draw()
     -- as tall as it needs, up to maxHeight; past that the list scrolls. On
     -- its own: the height you gave it with the corner grip (freeHeight)
     local listH = c.collapsed and 0 or math.max(0, y - 6)
-    local full = pad + headH + (listH > 0 and 4 or 0) + listH + pad
-    local cap = c.detached and (c.freeHeight or 260) or (c.maxHeight or 260)
-    local height = math.min(full, math.max(headH + pad * 2 + 20, cap))
-    if c.detached and not c.collapsed then height = math.max(headH + pad * 2 + 20, cap) end
-    frame:SetHeight(height)
+    -- (what the height is made of, kept, so a change of the dungeon panel's room, ns.TrackerRoomMoved, sizes the
+    -- frame again without laying every line: a field, no new local in this chunk)
+    local laid = frame.oneLaid or {}
+    frame.oneLaid = laid
+    laid.pad, laid.headH, laid.listH = pad, headH, listH
+    if not frame.oneHeight then
+        -- (how tall: the room at the top is the dungeon panel's, DungeonPanel.lua; the rest as it always was)
+        frame.oneHeight = function(L, rm)
+            local cf = Cfg()
+            local full = L.pad + rm + L.headH + (L.listH > 0 and 4 or 0) + L.listH + L.pad
+            local least = L.headH + L.pad * 2 + 20 + rm
+            -- (the user's own height holds the room too: the quests under it give way, down to the head and a line)
+            local cap = cf.detached and (cf.freeHeight or 260) or (cf.maxHeight or 260)
+            local height = math.min(full, math.max(least, cap))
+            -- (One log: with the quest panel hung under it, as tall as its lines, so the panel starts there.
+            -- OneLog.lua)
+            local fits = ns.OneLogTrackerFits and ns.OneLogTrackerFits()
+            if cf.detached and not cf.collapsed and not fits then height = math.max(least, cap) end
+            -- (room in the list for the last line's icon and its letters' tails; the glow of the quest you are on
+            -- draws on a frame of its own past the list's edge, OneLog.lua (Quest marks, 3fcec0ed), so no more is
+            -- kept for it: the gap over the panel stays small, the user 29 Nov "Red area can shrink")
+            -- (together, the pair sizes itself: as tall as all its lines, never the grip's old height, which scrolled
+            -- the last objective away, the user 29 Nov "The second quest objective of the lowest quest in the tracker
+            -- hides behind a scroll"; at most most of the screen)
+            if fits and not cf.collapsed then
+                local most = UIParent:GetHeight() * UIParent:GetEffectiveScale() / frame:GetEffectiveScale() * 0.75
+                height = math.min(full, most) + 5
+                -- (and never past the screen's foot, the panel hung under it counted: OneLog.lua's
+                -- ns.OneLogTrackerCap. The user, 30 Nov: "doubles on itself when it hits the frame edge")
+                frame.oneWant = height
+                if ns.OneLogTrackerCap then height = ns.OneLogTrackerCap(frame, height) end
+            else
+                frame.oneWant = nil
+            end
+            return height
+        end
+    end
+    frame.oneRoom = room
+    frame:SetHeight(frame.oneHeight(laid, room))
     scroll:SetShown(listH > 0)
     ScrollTo(scrollY)
+end
+-- (the dungeon panel, DungeonPanel.lua: its room at the tracker's top changed, a step of its ease: the header
+-- and the lines under it move down or up, the frame grows or shrinks, nothing else is laid again)
+function ns.TrackerRoomMoved()
+    if not (frame and frame.oneLaid and frame:IsShown()) then return end
+    local room = ns.TrackerRoom and ns.TrackerRoom(frame) or 0
+    if math.abs(room - (frame.oneRoom or 0)) < 0.05 then return end
+    frame.oneRoom = room
+    local L = frame.oneLaid
+    header:ClearAllPoints()
+    header:SetPoint("TOPLEFT", L.pad, -L.pad - room)
+    frame:SetHeight(frame.oneHeight(L, room))
+    ScrollTo(scrollY)
+end
+-- (for the dungeon panel: how tall the tracker may be at most, its room counted in, and its inner edge; the panel's
+-- section is never more than half of it)
+function ns.TrackerSpace()
+    if not frame then return nil end
+    local c = Cfg()
+    local most
+    if ns.OneLogTrackerFits and ns.OneLogTrackerFits() and not c.collapsed then
+        most = UIParent:GetHeight() * UIParent:GetEffectiveScale() / frame:GetEffectiveScale() * 0.75
+        if ns.OneLogTrackerCap then most = math.min(most, ns.OneLogTrackerCap(frame, most)) end
+    else
+        most = c.detached and (c.freeHeight or 260) or (c.maxHeight or 260)
+    end
+    return most, frame.onePad or PAD
+end
+-- (the tracker's own font for a kind of line, for the dungeon panel's section: "header" its place heads, "quest" a
+-- quest's title, "objective" what it asks)
+function ns.TrackerTextFor(kind)
+    return TextFor(kind)
+end
+-- (One log: the panel under the tracker grew or shrank, or the pair moved: the tracker's height again, its
+-- lines as they are. Called by OneLog.lua's glass watch, only on a change)
+-- (shrinkOnly: while the pair is dragged the tracker only gives way, it never grows under the hand; it takes its
+-- full height again at the let-go. The user, 30 Nov: "Dragging tracker header pulls the window untill all quests are
+-- shown, then it moves it upwards ... Feels off")
+function ns.TrackerFitHeight(shrinkOnly)
+    local want = frame and frame.oneWant
+    if not (want and ns.OneLogTrackerCap) then return end
+    local h = ns.OneLogTrackerCap(frame, want)
+    if shrinkOnly and h > frame:GetHeight() then return end
+    if math.abs(h - frame:GetHeight()) > 0.5 then
+        frame:SetHeight(h)
+        ScrollTo(scrollY)
+    end
+end
+-- (One log: a quest scrolled out of a tracker made short is brought into view, the list gliding there over
+-- a third of a second; its order never changes. OneLog.lua calls it when the quest you are on changes.)
+function ns.TrackerShowQuest(id)
+    if not (id and scroll and scroll:IsShown()) then return end
+    local top, bottom
+    for _, r in ipairs(rows) do
+        if r:IsShown() and r.top and r.quest and r.quest.id == id and (r.kind == "quest" or r.kind == "objective") then
+            top = math.min(top or r.top, r.top)
+            bottom = math.max(bottom or r.bottom, r.bottom)
+        end
+    end
+    if not top then return end
+    local viewH = scroll:GetHeight()
+    local to
+    if top < scrollY then
+        to = top - 2
+    elseif bottom > scrollY + viewH then
+        to = math.min(top - 2, bottom - viewH + 2)
+    end
+    if not to then return end
+    local from = scrollY
+    if not (C_Timer and C_Timer.After) then return ScrollTo(to) end
+    for i = 1, 10 do
+        C_Timer.After(i * 0.03, function()
+            local k = i / 10
+            ScrollTo(from + (to - from) * (1 - (1 - k) * (1 - k)))
+        end)
+    end
 end
 
 -- Fading: to fadeAlpha (%) while the mouse isn't on it (and, attached, with
@@ -1634,12 +2135,39 @@ local function UpdateFlash()
     for _, r in ipairs(rows) do
         local t = r.flashKey and r:IsShown() and r.color and flashAt[r.flashKey]
         if t or r.flashing then
-            local a = t and math.max(0, 1 - (now - t) / FLASH) or 0
-            Mix(r.text, r.color, a)
-            if r.count:IsShown() then Mix(r.count, r.countColor, a) end
-            r.flashing = a > 0 or nil
+            -- (One log, 1 Dec: the pencil shows it, a stroke drawn, a strike run across, a line written in,
+            -- and nothing flashes; OneLog.lua. Asked once more with nil when the moment is over)
+            if ns.OneLogPencilAt and ns.OneLogPencilAt(r, t and (now - t) or nil) then
+                r.flashing = t and true or nil
+            else
+                local a = t and math.max(0, 1 - (now - t) / FLASH) or 0
+                Mix(r.text, r.color, a)
+                if r.count:IsShown() then Mix(r.count, r.countColor, a) end
+                r.flashing = a > 0 or nil
+            end
         end
     end
+end
+
+-- (the Lab's bench, /onelog draw: the pencil's moments played once on the lines on screen, one of each kind)
+function ns.TrackerPencilDemo()
+    local now, did = GetTime(), {}
+    for _, r in ipairs(rows) do
+        local key = r.flashKey
+        if type(key) == "string" and r:IsShown() then
+            local what
+            if key:find(":new$") then what = "a title written in"
+            elseif key:find(":done$") then what = "a turn-in line written in"
+            elseif r.count:IsShown() and (r.count:GetText() or ""):find("Tally:", 1, true) then what = "a stroke drawn"
+            elseif r.oneStrike and r.oneStrike:IsShown() then what = "a strike run across" end
+            if what and not did[what] then
+                did[what] = true
+                did[#did + 1] = what
+                flashAt[key] = now
+            end
+        end
+    end
+    return did
 end
 
 -- the fixed header, the scrolling list under it, and the border
@@ -1656,6 +2184,7 @@ local function Build(map)
     edge:Hide()
 
     header = CreateFrame("Button", nil, frame)
+    frame.oneHeader = header   -- (the dungeon panel, DungeonPanel.lua: joined, a drag on its head is a drag on this one)
     header:SetPoint("TOPLEFT", PAD, -PAD)
     header:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     header:RegisterForDrag("LeftButton")
@@ -1674,36 +2203,73 @@ local function Build(map)
                  CreateColor(GOLD[1], GOLD[2], GOLD[3], 0.9), CreateColor(GOLD[1], GOLD[2], GOLD[3], 0.1)) then
         header.rule:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.7)  -- (older SetGradient)
     end
+    -- its menu (Controls' quill menu): the quest log first, then lock in place (on its own only), hide.
+    -- (a field, not a local: this file's main chunk is at Lua's 200. One log opens it from a small sign on
+    -- the head too, OneLog.lua, and adds the order of the list and the closed panel's way back. The user, 30
+    -- Nov, of the sign drawn for the closed panel: "Maybe the sign on C \"Gone, sign on tracker\" could be a menu for
+    -- sortingoptions? By level, proxim, order aquired\"?" The words are the settings page's, Order.)
+    function ns.TrackerHeadMenu()
+        local c = Cfg()
+        local items = {}
+        if ns.TrackerLogFromMenu then
+            items[1] = { ns.TrackerLogShown() and "close the quest log" or "open the quest log", ns.TrackerLogFromMenu }
+        end
+        if ns.OneLog and ns.OneLog() then
+            if ns.ToldPanelIsShut and ns.ToldPanelIsShut() and ns.ToldPanelOpen then
+                -- (folded, with the tracker or apart: "unfold", the panel's own menu's word. Apart it was gone and
+                -- "open" till 7 Dec; the user: "Fold there too")
+                items[#items + 1] = { "unfold the panel", function() ns.ToldPanelOpen() end }
+            end
+            local now = c.sort or "distance"
+            for _, o in ipairs({ { "distance", "nearest first" }, { "level", "by level" }, { "log", "as in the quest log" }, { "own", "in your own order" } }) do
+                local key = o[1]
+                items[#items + 1] = { o[2], function()
+                    c.sort = key
+                    ns.OnSettingChanged("tracker", "sort")
+                    ns.UpdateTracker(true)
+                end, on = now == key }
+            end
+        end
+        if c.detached then
+            items[#items + 1] = { c.locked and "unlock" or "lock in place", function()
+                c.locked = not c.locked
+                ns.OnSettingChanged("tracker", "locked")
+            end }
+        end
+        -- (no "hide" here since 7 Dec. It switched the whole tracker off, the settings' "Quest tracker", with no way
+        -- back but the settings, and the game's own tracker then showed at the next quest tracked. The user: "Right
+        -- click > hide on the tracker. No way to get it back outside of settings? tracking a new quest makes the
+        -- games OG one appear", then "Might aswell remove the \"hide\" if its \"disable tracker\"")
+        if ns.QuillMenu and #items > 0 then ns.QuillMenu(items) end
+    end
     header:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
-            -- its menu (Controls' quill menu): the quest log first, then lock in
-            -- place (on its own only), hide
-            local c = Cfg()
-            local items = {}
-            if ns.QuestLogFromMenu then
-                items[1] = { ns.QuestWindowShown() and "close the quest log" or "open the quest log", ns.QuestLogFromMenu }
-            end
-            if c.detached then
-                items[#items + 1] = { c.locked and "unlock" or "lock in place", function()
-                    c.locked = not c.locked
-                    ns.OnSettingChanged("tracker", "locked")
-                end }
-            end
-            items[#items + 1] = { "hide", function() ns.ToggleLayer("tracker", "shown") end }
-            if ns.QuillMenu then ns.QuillMenu(items) end
+            ns.TrackerHeadMenu()
             return
         end
-        Cfg().collapsed = not Cfg().collapsed
-        ns.UpdateTracker(true)
+        local function Toggle()
+            Cfg().collapsed = not Cfg().collapsed
+            ns.UpdateTracker(true)
+        end
+        -- (One log: folded and unfolded as the quest panel moves, its words fading and its height easing.
+        -- OneLog.lua. The user, 29 Nov: "the fold of the list is abit hard and doesnt match the panels movements")
+        if ns.TrackerFoldMotion and ns.TrackerFoldMotion(frame, scroll, Cfg().collapsed, Toggle) then return end
+        Toggle()
     end)
     header:SetScript("OnEnter", function(self)
+        -- (One log: no tooltip, the head's words lit a shade instead. The user, 29 Nov: "Remove this
+        -- tooltip. Indicate the hover in another way". OneLog.lua)
+        if ns.TrackerHeadLight and ns.TrackerHeadLight(self, true) then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Quest tracker: " .. zoneName)
         ns.Hints({ { "Click", Cfg().collapsed and "show the quests" or "hide the quests" },
                    Cfg().detached and not Cfg().locked and { "Drag", "move it" } or nil, { "Right-click", "menu" } })
         GameTooltip:Show()
     end)
-    header:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    header:SetScript("OnLeave", function(self)
+        GameTooltip:Hide()
+        if ns.TrackerHeadLight then ns.TrackerHeadLight(self, false) end
+    end)
     -- Detached: dragged by its header or its edges. Moved by our own hand, the
     -- cursor's travel added to where it was: the game's StartMoving, with the
     -- frame clamped to the screen, threw it up and to the left on the grab.
@@ -1711,6 +2277,7 @@ local function Build(map)
     mover:Hide()
     local function DragStart()
         if not (Cfg().detached and not Cfg().locked) then return end
+        if ns.OneLogDockDrag then pcall(ns.OneLogDockDrag, "tracker") end   -- (One log: docking)
         local l, t = frame:GetLeft(), frame:GetTop()
         if not (l and t) then return end
         local cx, cy = GetCursorPosition()
@@ -1735,6 +2302,8 @@ local function Build(map)
         mover:SetScript("OnUpdate", nil)
         frame.bfiMoving = nil
         if Cfg().detached then SavePosition() end
+        -- (let go with its head on the panel: hung under it, OneLog.lua; it places both again)
+        if ns.OneLogDockDrop then pcall(ns.OneLogDockDrop, "tracker") end
     end
     header:SetScript("OnDragStart", DragStart)
     header:SetScript("OnDragStop", DragStop)
@@ -1806,7 +2375,11 @@ local function Build(map)
 end
 
 local placedScale
-function ns.UpdateTracker(now)
+-- (tick: the ticker's once-a-second pass, SetupTracker. It lists and lays the lines again only when something they read
+-- may have changed: dirty, or what changes without an event (the player's place, the maps, the quest you are on, the
+-- pointer) is not as the last time they were laid (frame.oneStill, SetupTracker), and at least every 5 seconds all the
+-- same. 8 Dec, garbage: standing still, 267 KB a second for lines that came out the same.)
+function ns.UpdateTracker(now, tick)
     if not frame then pcall(ApplyGameTracker) return end  -- (map not loaded: "always" still applies)
     if now then dirty = true end
     -- placed again on a settings change or a new map scale; not every second
@@ -1816,8 +2389,16 @@ function ns.UpdateTracker(now)
         placedScale = ns.MapScale()
         ns.Safe("Tracker Place", Place)
     end
-    ns.Safe("Tracker Collect", Collect)
-    ns.Safe("Tracker Draw", Draw)
+    local still = frame.oneStill
+    if not (tick and not dirty and still and still.Same()) then
+        if still then still.Took() end
+        -- (ns.ToldNow, asked by every line, built once for the whole of it: AsTold.lua. Let go out here, past
+        -- ns.Safe, so an error in either never leaves it held)
+        local held = ns.ToldHold and ns.ToldHold(true)
+        ns.Safe("Tracker Collect", Collect)
+        ns.Safe("Tracker Draw", Draw)
+        if held then ns.ToldHold(false) end
+    end
     ns.TrackerRefreshGlow()
     -- the quest window reaches down to the tracker's bottom: follows its height
     if ns.PlaceQuestWindow then ns.PlaceQuestWindow() end
@@ -1894,9 +2475,10 @@ end
 -- the quest's entry selected in the game's quest log (the reward and text
 -- calls read the selected one)
 local function SelectQuest(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local index = LogIndex(id)
     if not index then return end
-    if C_QuestLog and C_QuestLog.SetSelectedQuest then C_QuestLog.SetSelectedQuest(id)
+    if QL and QL.SetSelectedQuest then QL.SetSelectedQuest(id)
     elseif SelectQuestLogEntry then SelectQuestLogEntry(index) end
     return index
 end
@@ -2135,7 +2717,7 @@ local function ShowQuest(id, reveal)
     qwQuest, lastQuest, qw.scrollY, qwPreview = id, id, 0, nil
     revealSel = reveal
     paged = QCfg().glow and id or nil  -- (its spots and areas lit while it's open)
-    pcall(HighlightOnMap, highlighted)
+    pcall(ns.TrackerGlowSoon, true)   -- (the map's light again: paged changed, the hovered quest did not)
     ns.Safe("Quest window", FillQuestWindow)
 end
 
@@ -2642,6 +3224,7 @@ local function ApplyPaper()
 end
 
 function FillQuestWindow()
+    local QL = ns.QuestLogPretend or C_QuestLog
     local c = QCfg()
     local index = qwQuest and SelectQuest(qwQuest)
     if not index then
@@ -2897,8 +3480,8 @@ function FillQuestWindow()
     local watched = IsWatched(id, index)
     qw.track:SetText(watched and "Untrack" or "Track")
     qw.focus:SetText(ns.IsFocused(id) and "Unfocus" or "Focus")
-    local pushable = (C_QuestLog and C_QuestLog.IsPushableQuest and C_QuestLog.IsPushableQuest(id))
-        or (not (C_QuestLog and C_QuestLog.IsPushableQuest) and GetQuestLogPushable and GetQuestLogPushable())
+    local pushable = (QL and QL.IsPushableQuest and QL.IsPushableQuest(id))
+        or (not (QL and QL.IsPushableQuest) and GetQuestLogPushable and GetQuestLogPushable())
     qw.share:SetEnabled((pushable and IsInGroup and IsInGroup()) and true or false)
 end
 
@@ -3049,6 +3632,7 @@ function ns.ApplyQuestFrame()
 end
 
 local function BuildQuestWindow()
+    local QL = ns.QuestLogPretend or C_QuestLog
     -- (Era's substitute top bar is dark down to its foot: the log starts under it)
     if ns.UsingSubstitutes() then LOG_TOP = 51 end
     qw = CreateFrame("Frame", "WaymarkQuestWindow", UIParent)
@@ -3366,14 +3950,14 @@ local function BuildQuestWindow()
     qw.abandon = Btn(ABANDON_QUEST_ABBREV or "Abandon", 77, function()
         local id = qwQuest
         if not (id and SelectQuest(id)) then return end
-        local name = (C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) or qw.title:GetText() or ""
+        local name = (QL.GetTitleForQuestID and QL.GetTitleForQuestID(id)) or qw.title:GetText() or ""
         -- (Waymark's own ask box, Ask.lua: the game's ABANDON_QUEST popup opened from here broke a
         -- controller's buttons. The quest is chosen again on Yes, in case the log moved meanwhile.)
         ns.Ask({ text = "Abandon " .. name .. "?", ok = ABANDON_QUEST_ABBREV or "Abandon", cancel = "Keep it",
                  onAccept = function()
                      if not SelectQuest(id) then return end
-                     if C_QuestLog and C_QuestLog.SetAbandonQuest then C_QuestLog.SetAbandonQuest() elseif SetAbandonQuest then SetAbandonQuest() end
-                     if C_QuestLog and C_QuestLog.AbandonQuest then C_QuestLog.AbandonQuest() elseif AbandonQuest then AbandonQuest() end
+                     if QL and QL.SetAbandonQuest then QL.SetAbandonQuest() elseif SetAbandonQuest then SetAbandonQuest() end
+                     if QL and QL.AbandonQuest then QL.AbandonQuest() elseif AbandonQuest then AbandonQuest() end
                  end })
     end)
     qw.abandon:SetPoint("BOTTOMLEFT", 3, 2)  -- (inside the frame, not over its edge)
@@ -3513,7 +4097,7 @@ local function BuildQuestWindow()
     qw:SetScript("OnHide", function()
         if paged then
             paged = nil
-            pcall(HighlightOnMap, highlighted)
+            pcall(ns.TrackerGlowSoon, true)
         end
     end)
 
@@ -3651,6 +4235,58 @@ function ns.QuestWindowShown() return qw and qw:IsShown() and true or false end
 function ns.QuestLogFromMenu()
     if QCfg().shown then OpenFromKey() else OpenLog() end
 end
+-- the tracker header's menu row: the log the player picked. With the new log, as its L does (WorldAlone.lua's
+-- W.AloneKey: alone, or folded and unfolded beside the world map); else the classic window, as above. The user, 27 Nov:
+-- "open the quest log" from the tracker "opens in the old log, even with new selected"
+function ns.TrackerLogNew()
+    local W = ns.WorldLog
+    return ns.QuestLogKind and ns.QuestLogKind() == "new" and W and W.AloneKey
+        and not (ns.WorldSidebarOff and ns.WorldSidebarOff()) and true or false
+end
+function ns.TrackerLogShown()
+    if not ns.TrackerLogNew() then return ns.QuestWindowShown() end
+    local W = ns.WorldLog
+    if W.Alone and W.Alone() then return true end
+    return ns.WorldMapUp and ns.WorldMapUp() and not (W.Cfg and W.Cfg().fold) or false
+end
+function ns.TrackerLogFromMenu()
+    if ns.TrackerLogNew() then
+        local was = ns.TrackerLogShown()
+        ns.WorldLog.AloneKey()
+        -- (opened from the tracker's head: the zone's list, not the page it was last on. The user, 29 Nov: "\"open in
+        -- the quest log\" should open the zones questlist, if done from the tracker header, not the previous logpage")
+        if not was and ns.WorldPanelShowList then ns.Safe("Tracker, the log's list", ns.WorldPanelShowList) end
+    else
+        ns.QuestLogFromMenu()
+    end
+end
+
+-- every quest's objectives here folded away, or all shown again (One log: a click on the diamond before
+-- the tracker's name, OneLog.lua. The user, 29 Nov: "clicking the diamond to its left, opens and closes the
+-- objectives of every tracked quest"). Any shown: all fold; none shown: all open.
+function ns.TrackerFoldAll()
+    local c = Cfg()
+    c.folded = c.folded or {}
+    local open = false
+    for _, q in ipairs(list) do
+        if not c.folded[q.id] then open = true break end
+    end
+    for _, q in ipairs(list) do c.folded[q.id] = open or nil end
+    ns.UpdateTracker(true)
+    -- (the log follows the tracker's folds: WorldPanel.lua's W.AimsOpen)
+    if ns.WorldPanelChanged then pcall(ns.WorldPanelChanged) end
+    -- (together with the panel: it says what is asked again where the tracker no longer does. OneLog.lua)
+    if ns.ToldSettingChanged and ns.OneLogTogether and ns.OneLogTogether() then pcall(ns.ToldSettingChanged) end
+end
+-- every quest here has its objectives folded away (the diamond then a dash, as a folded place in the log)
+function ns.TrackerAllFolded()
+    local f = Cfg().folded or {}
+    if #list == 0 then return false end
+    for _, q in ipairs(list) do
+        if not f[q.id] then return false end
+    end
+    return true
+end
 local function ApplyQuestKey()
     if not keyButton then
         keyButton = CreateFrame("Button", "WaymarkQuestLogKey", UIParent)
@@ -3732,7 +4368,7 @@ function ns.ApplyQuestWindow(key)
     if key == "listFoldOthers" then wipe(QCfg().zoneOpen) end  -- (folded afresh by the new rule)
     if key == "glow" then
         paged = QCfg().glow and qw:IsShown() and qwQuest or nil
-        pcall(HighlightOnMap, highlighted)
+        pcall(ns.TrackerGlowSoon, true)
     end
     if qw:IsShown() then
         PlaceQuestWindow()
@@ -3785,6 +4421,43 @@ function ns.SetupTracker(map)
     if map.OnMapChanged then pcall(hooksecurefunc, map, "OnMapChanged", function() dirty = true end) end
     ApplyQuestKey()  -- (the map may be open already)
 
+    -- (8 Dec, garbage: what the lines read that changes with no event to say so, as the last laying saw it. Same():
+    -- nothing of it changed, so the ticker's pass need not lay them again; every 5th pass lays them all the same.
+    -- Plain values only, nothing made: UnitPosition and the best map cost nothing, the map's position and info do.)
+    -- (the place to within a yard; the map you are on and the one shown (other zones' quests by the continent); the
+    -- quest you are on (As told's, its line ringed); the panel's pointed quest; the pointer over the tracker and the
+    -- Lab's routes: laid every pass, as before. No place known (UnitPosition is nil in instances): every pass too.)
+    local was = { n = 0 }
+    local function Place3()
+        if not UnitPosition then return nil end
+        local y, x, _, inst = UnitPosition("player")
+        return y, x, inst
+    end
+    frame.oneStill = {
+        Took = function()
+            was.y, was.x, was.inst = Place3()
+            was.best = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+            was.shown = map.GetMapID and map:GetMapID()
+            was.lead = ns.ToldLeadId and ns.ToldLeadId()
+            was.lit = ns.trackerLitByPanel
+            was.over = frame:IsMouseOver()
+            was.n = 0
+        end,
+        Same = function()
+            -- (was.over: the last laying had the pointer on it, a row lit. The first pass after it left lays them once
+            -- more, as every pass did before, so a row whose OnLeave never came is not left lit for five seconds)
+            if was.n >= 4 or was.over or frame:IsMouseOver() then return false end
+            if (ns.RouteSort and ns.RouteSort()) or (ns.RouteLines and ns.RouteLines()) then return false end
+            local y, x, inst = Place3()
+            if not (y and was.y) or inst ~= was.inst or (y - was.y) ^ 2 + (x - was.x) ^ 2 >= 1 then return false end
+            if (C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) ~= was.best then return false end
+            if (map.GetMapID and map:GetMapID()) ~= was.shown then return false end
+            if (ns.ToldLeadId and ns.ToldLeadId()) ~= was.lead or ns.trackerLitByPanel ~= was.lit then return false end
+            was.n = was.n + 1
+            return true
+        end,
+    }
+
     -- distances change as you move: once a second; at once after an event
     local elapsed = 0
     local ticker = ns.TimedFrame("Tracker tick")
@@ -3797,7 +4470,7 @@ function ns.SetupTracker(map)
         if not (dirty and elapsed >= 0.2) and elapsed < 1 then return end
         elapsed = 0
         if not (map:IsShown() or Cfg().detached) then return end
-        ns.UpdateTracker()
+        ns.UpdateTracker(nil, true)
     end)
     ns.UpdateTracker(true)
 end

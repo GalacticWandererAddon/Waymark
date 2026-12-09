@@ -213,9 +213,70 @@ end
 -- a quest's dot: its colour on a thin rim, painted more than printed: the colour part way to old
 -- parchment, so it's pigment rather than a pure hue
 local AGE, PAPER = 0.2, { 0.72, 0.62, 0.45 }
+-- a mark clear of every name's letters (the Tower of Althalaxx's dot sat on the name's own letters, the user, 5 Dec; the
+-- catcher, tools\marks_run.py audit, finds them all). It stays where its camp is: nudged just past the nearest edge of
+-- the letters it sits on, never to another spawn (that took the Tower's dot to the cave south of it: "the dot sat on
+-- the tower because the spawncamp is there"). A nudge farther than REACH, or onto other letters: it stays.
+-- boxes: ns.ToldNameBoxes (art pixels, a little round the letters); rad: the mark's half size, art pixels
+local function OffNames(camp, boxes, rad)
+    local X, Y = camp.x * 1002, camp.y * 668
+    local function On(x, y)
+        for _, b in ipairs(boxes) do
+            local dx = math.max(b[1] - x, 0, x - b[3])
+            local dy = math.max(b[2] - y, 0, y - b[4])
+            if dx * dx + dy * dy < rad * rad then return b end
+        end
+    end
+    local b = On(X, Y)
+    if not b then return camp.x, camp.y end
+    local moves = { { b[1] - rad - 1 - X, 0 }, { b[3] + rad + 1 - X, 0 }, { 0, b[2] - rad - 1 - Y }, { 0, b[4] + rad + 1 - Y } }
+    table.sort(moves, function(m, n) return math.abs(m[1]) + math.abs(m[2]) < math.abs(n[1]) + math.abs(n[2]) end)
+    for _, m in ipairs(moves) do
+        if math.abs(m[1]) + math.abs(m[2]) <= 18 and not On(X + m[1], Y + m[2]) then return (X + m[1]) / 1002, (Y + m[2]) / 668 end
+    end
+    return camp.x, camp.y
+end
+
 local function Mark(x, y, size, r, g, b, a)
     Dot(x, y, size * 1.58, 1, 1, 1, a, true, "rim")   -- (the pewter is 80% of its art: 1.26 of the dot)
     Dot(x, y, size, r + (PAPER[1] - r) * AGE, g + (PAPER[2] - g) * AGE, b + (PAPER[3] - b) * AGE, a, false, "core")
+end
+
+-- THE NIGHT'S INK (7 Dec; the Lab's layers only, never a release): a quest's X and dots take its hatching's ink at the
+-- hour (Lab/ToldStroke.lua's ns.ToldInkShown), so one quest is one ink at night; a dot's pewter rim takes the same ink
+-- into the night (ns.ToldRimShown; by day the map's dimming), a darker edge of it, never louder than the fill.
+-- The colour only: alpha, sizes, the light (Relight) and the glow are untouched. e.ink keeps what the colour comes from
+-- (QuestGroundReink: the hour moved on). Each piece takes its alpha as it is now, never one read earlier.
+-- H: the hour of this pass (ns.ToldInkHour), worked out once a draw or a Reink, never a piece
+local function NightInk(e, mapID, H)
+    local k = e.ink
+    if k.rim then
+        if ns.ToldRimShown and k.q then
+            e[3], e[4], e[5] = ns.ToldRimShown(k.q, k.L, mapID, H)
+        else
+            e[3], e[4], e[5] = ns.ToldHourTint(mapID)
+        end
+    else
+        e[3], e[4], e[5] = ns.ToldInkShown(k.q, k.L, mapID, k.q, H)
+    end
+    local a = e[6]
+    if e[1].GetVertexColor then a = select(4, e[1]:GetVertexColor()) or a end
+    e[1]:SetVertexColor(e[3], e[4], e[5], a)
+end
+-- the pieces laid since cur[from]: those in the quest's aged colour q take the night's ink at x, y (0..1), a rim the
+-- map's dimming (an X's dark edge stays as it is). H: the draw's hour
+local function Inked(from, mapID, x, y, q, H)
+    if not (cur and ns.ToldInkShown and ns.ToldHourTint) then return end
+    local L = ns.ToldGroundLumAt and ns.ToldGroundLumAt(mapID, x, y) or 150
+    for i = from + 1, #cur do
+        local e = cur[i]
+        if e[2] == "d" and e[11] == "rim" then
+            e.ink = { rim = true, q = q, L = L }
+        elseif e[3] == q[1] and e[4] == q[2] and e[5] == q[3] then
+            e.ink = { q = q, L = L }
+        end
+        if e.ink then NightInk(e, mapID, H) end
+    end
 end
 
 -- the summed reach of a quest's spawns: f[row * COLS + col], cell centres
@@ -564,6 +625,7 @@ local WALK = 6     -- the map's parts, for "you've walked"
 local FEW = 6      -- an objective with this many spots or fewer keeps them all
 local MORE_CAMPS, MORE_MIN = 4, 4
 local APART = 6   -- cells: a quest's quiet dots nearer than this are one
+local CAMP_SEEK, CAMP_SMALL = 16, 5   -- (the Lab's dots: camps looked at an objective; under 1/5 of its biggest is small)
 local states = {}  -- (the tracker's glow states, Light below: [questID] = { hover, map, page, focus })
 
 -- the best camp of these spawns: { x, y, has = { [point] = true } }. mx, my: you, if on this map
@@ -629,11 +691,14 @@ local function Cropped(q, mx, my)
     -- (an objective with only a few spots, places to visit: every one is its own camp, all kept. Eyes of
     -- the Sentinels' four places are one objective, and on Darnassus's map the nearest alone was left)
     local byKey, camps, parts = {}, {}, {}
+    -- (the Lab's quest marks: the camps an objective keeps are the bench's, four as shipped, Lab/ToldStroke.lua. Each
+    -- camp says whose it is and which in turn, camp.k and camp.rank: read by the Lab's dots alone)
+    local more = ns.ToldBlendDots and ns.ToldBlendDots() or MORE_CAMPS
     for _, k in ipairs(keys) do
         if #spawns[k] <= FEW then
             byKey[k] = {}
             for _, p in ipairs(spawns[k]) do
-                local camp = { x = p[1], y = p[2], has = { [p] = true }, parts = {}, few = true }
+                local camp = { x = p[1], y = p[2], has = { [p] = true }, parts = {}, few = true, k = k, rank = #byKey[k] + 1 }
                 byKey[k][#byKey[k] + 1] = camp
                 camps[#camps + 1] = camp
             end
@@ -643,13 +708,65 @@ local function Cropped(q, mx, my)
             -- the whole shore, and one dot by Auberdine said nothing of the rest, the user 2026-11-08)
             byKey[k] = {}
             local left = spawns[k]
-            while #left > 0 and #byKey[k] < MORE_CAMPS do
+            -- (BIG CAMPS FIRST, the Lab's quest marks, the user, 8 Dec: "Yes, big camps first". Red Leather Bandanas' nine
+            -- Defias are one objective; from Moonbrook a camp of 4 spawns took a dot and Jangolode Mine's 42 got none. The
+            -- camps are found as before, nearest first, up to SEEK; one under a fifth of the biggest gets a dot only after
+            -- every bigger one. The cap stays. tools/camp_pick_check.lua)
+            local found = ns.ToldBlendDots and ns.ToldBlendDots() and {} or nil
+            while found and #left > 0 and #found < CAMP_SEEK do
+                Pause()
+                local camp = ns.QuestGroundCamps(left, mx, my)
+                local n = 0
+                for _ in pairs(camp.has) do n = n + 1 end
+                if #found == 0 or n >= MORE_MIN then camp.n = n found[#found + 1] = camp end
+                local rest = {}
+                for _, p in ipairs(left) do if not camp.has[p] then rest[#rest + 1] = p end end
+                if #rest == #left then break end
+                left = rest
+            end
+            if found then
+                local big = 0
+                for _, camp in ipairs(found) do big = math.max(big, camp.n) end
+                -- (among the big camps size counts in full, (distance + 0.03) / sqrt(spawns): Jangolode Mine's 42 beat Gold
+                -- Coast Quarry's 28 at nearly the same distance. Off this map, the biggest first. The small ones after, as found)
+                local bigs = {}
+                for i, camp in ipairs(found) do
+                    if camp.n * CAMP_SMALL >= big then
+                        local near
+                        for p in pairs(camp.has) do
+                            local dx, dy = mx and (p[1] - mx) * 1.5 or 0, my and p[2] - my or 0
+                            local d = dx * dx + dy * dy
+                            if not near or d < near then near = d end
+                        end
+                        camp.score = mx and (math.sqrt(near) + 0.03) / math.sqrt(camp.n) or -camp.n
+                        camp.found = i
+                        bigs[#bigs + 1] = camp
+                    end
+                end
+                table.sort(bigs, function(a, b)
+                    if a.score ~= b.score then return a.score < b.score end
+                    return a.found < b.found
+                end)
+                for pass = 1, 2 do
+                    for _, camp in ipairs(pass == 1 and bigs or found) do
+                        if #byKey[k] < more and (camp.n * CAMP_SMALL >= big) == (pass == 1) then
+                            camp.parts = {}
+                            camp.k, camp.rank = k, #byKey[k] + 1
+                            byKey[k][#byKey[k] + 1] = camp
+                            camps[#camps + 1] = camp
+                        end
+                    end
+                end
+                left = {}
+            end
+            while #left > 0 and #byKey[k] < more do
                 Pause()   -- (Easy Strider Living's 208 spawns, four times over: the draw's slices ran to 21 ms)
                 local camp = ns.QuestGroundCamps(left, mx, my)
                 local n = 0
                 for _ in pairs(camp.has) do n = n + 1 end
                 if #byKey[k] > 0 and n < MORE_MIN then break end
                 camp.parts = {}
+                camp.k, camp.rank = k, #byKey[k] + 1
                 byKey[k][#byKey[k] + 1] = camp
                 camps[#camps + 1] = camp
                 local rest = {}
@@ -676,10 +793,32 @@ local function Cropped(q, mx, my)
     return parts, camps
 end
 
-local function AtHand()
-    local set = {}
+-- (the Lab's blend, Lab/ToldStroke.lua: a quest's spots show only when it is asked for. False: not on)
+local function Blend() return ns.ToldBlendOn and ns.ToldBlendOn() or false end
+-- THE TICK'S SCRATCH (the garbage hunt, 8 Dec: the tick made 1.23 KB a call in Westfall, new tables at every look of
+-- the signature and the hover, and the game's answer of where you stand, 1.82 KB itself, asked ten times a second
+-- standing still). Tables the tick fills again at each look, emptied first; nothing in them outlives the look
+local SCRATCH = { asked = {}, at = {}, ids = {}, blend = {}, parts = {}, hits = {}, inside = {}, best = {}, rank = {},
+    size = {}, on = {}, keys = {}, pairs = {}, ranks = {}, ours = {}, others = {}, far = {} }
+local function Empty(t)
+    for k in pairs(t) do t[k] = nil end
+    return t
+end
+local askedInto = SCRATCH.asked
+local function AtHand(set)
+    set = set or {}   -- (the tick's signature passes its own, emptied: no new table at every look)
+    -- (THE HOVER, 7 Dec: with the Lab's marks a quest pointed at is asked for through ns.toldPointed, which every hover sets
+    -- at once (As told's ns.ToldPoint, through the tracker's hub ns.HoverQuestGlow and its titles' TrackerPointNow); the
+    -- tracker's own hover state comes a tenth of a second later. Counted here too, it drew the ground twice a hover, and a
+    -- quest let go showed all its spawns for that tenth. Without the Lab's marks: as ever)
+    local blend = Blend()
     for id, st in pairs(states) do
-        if st.hover or st.map or st.page or st.focus then set[id] = true end
+        if (st.hover and not blend) or st.map or st.page or st.focus then set[id] = true end
+    end
+    -- (the Lab's blend: the quest picked in the panel, one pointed at, the quests of a place's name pointed at)
+    if Blend() and ns.ToldBlendAsked then
+        local asked = ns.ToldBlendAsked(askedInto)
+        if asked then for id in pairs(asked) do set[id] = true end end
     end
     if ns.RouteNow then
         local route, at = ns.RouteNow()
@@ -728,7 +867,9 @@ local function Quieten(quests, mapID)
     local at, mx, my = AtHand(), nil, nil
     local pos = C_Map.GetPlayerMapPosition(mapID, "player")
     if pos then mx, my = pos.x, pos.y end
-    local near = NearLone(quests, mapID)
+    -- (the Lab's blend: walking somewhere shows nothing. The user, 30 Nov: "just walking there, dont know about that
+    -- showing them")
+    local near = Blend() and {} or NearLone(quests, mapID)
     local list, marks = {}, {}
     for _, q in ipairs(quests) do
         Pause()
@@ -787,6 +928,88 @@ end
 
 local HushNow   -- (below, with the light)
 
+-- (Dots only's own two settings, "Coloured" and "Colour by". With the quest marks' "Ticks, dots and hatching" every
+-- quest is its own colour whatever was left saved there, the settings page hiding both ("where the marks' colour rule
+-- is not in charge"): by kind, a map's quests shared a colour or two and their hatching could not be told apart; not
+-- coloured, every mark one red. The user, 8 Dec: "Of course! The entire marks system relies on it", "Hatching doesnt
+-- even work without it")
+local function MarksRule(c) return ns.ToldMapOn ~= nil and c.marks ~= false end
+local function ByType(c) return c.colorBy == "type" and not MarksRule(c) end
+local function Coloured(c) return c.color ~= false or MarksRule(c) end
+-- Each quest's colour on a map (q.groundColor), and the quests by ID. One rule for the dots and, in the Lab, for a
+-- quest's tick under its place's name (Lab/ToldStroke.lua's blend), so the two are the same colour.
+function ns.QuestGroundColourSet(c, mapID, quests)
+    local byId = {}
+    for i, q in ipairs(quests) do byId[i] = q end
+    table.sort(byId, function(x, y) return x.id < y.id end)
+    -- (a quest keeps the colour it got on this map; a new one takes the first not in use there, so
+    -- neighbours still don't share one. By place in the list, every new quest shifted the others', the
+    -- user 2026-11-08 by the Relay. Kept per map, per character, over a reload)
+    local held
+    if not ByType(c) then
+        WaymarkCharDB = WaymarkCharDB or {}
+        WaymarkCharDB.groundColors = WaymarkCharDB.groundColors or {}
+        held = WaymarkCharDB.groundColors[mapID] or {}
+        WaymarkCharDB.groundColors[mapID] = held
+        local here, used = {}, {}
+        for _, q in ipairs(byId) do here[q.id] = true end
+        -- (the Lab's colour rule, 6 Dec: never a colour the land under the quest's spawns already is, the worst clashes
+        -- only, "like forest green hatching on forest-zones": Lab/ToldStroke.lua's ns.ToldLandClash, false without the
+        -- Lab's marks. A quest holding such a colour is dealt again once)
+        local clash = ns.ToldLandClash
+        local function Sinks(q, k) return clash and clash(mapID, q.id, k, q.parts, PALETTE[k]) or false end
+        if clash then
+            for _, q in ipairs(byId) do
+                if held[q.id] and Sinks(q, held[q.id]) then held[q.id] = nil end
+            end
+        end
+        for id, k in pairs(held) do
+            if here[id] then used[k] = true else held[id] = nil end   -- (gone from this map: its colour free)
+        end
+        for _, q in ipairs(byId) do
+            if not held[q.id] then
+                local k = 1
+                while (used[k] or Sinks(q, k)) and k < #PALETTE do k = k + 1 end
+                if used[k] or Sinks(q, k) then
+                    k = 1                                               -- (every free one sinks: the first free)
+                    while used[k] and k < #PALETTE do k = k + 1 end
+                end
+                if used[k] then k = (q.id % #PALETTE) + 1 end   -- (more quests than colours)
+                held[q.id], used[k] = k, true
+            end
+        end
+    end
+    for _, q in ipairs(byId) do
+        if ByType(c) then
+            local ok, word = pcall(ns.QuestKind or function() end, q.id)
+            q.groundColor = ok and TYPE_COLORS[word or ""] or PLAIN
+        else
+            q.groundColor = PALETTE[held[q.id]]
+        end
+    end
+    return byId
+end
+-- (the Lab: which of the palette's colours each quest holds on this map, { [questID] = 1..10 }, after the colours are
+-- dealt: a quest's hatching leans by it, Lab/ToldStroke.lua's blend. nil when colours go by the kind of quest)
+function ns.QuestGroundColourPlaces(mapID)
+    local c = Cfg()
+    if not c or ByType(c) then return nil end
+    return WaymarkCharDB and WaymarkCharDB.groundColors and WaymarkCharDB.groundColors[mapID] or nil
+end
+-- (the Lab: each quest's colour on this map as its dots show it, aged toward the paper: { [questID] = { r, g, b } })
+function ns.QuestGroundColours(mapID)
+    local c = Cfg()
+    local out = {}
+    if not (c and mapID and ns.QuestGround) then return out end
+    local quests = ns.QuestGround(mapID, c.all)
+    ns.QuestGroundColourSet(c, mapID, quests)
+    for _, q in ipairs(quests) do
+        local col = Coloured(c) and q.groundColor or PLAIN
+        out[q.id] = { col[1] + (PAPER[1] - col[1]) * AGE, col[2] + (PAPER[2] - col[2]) * AGE, col[3] + (PAPER[3] - col[3]) * AGE }
+    end
+    return out
+end
+
 local function Draw()
     t0 = debugprofilestop()
     Clear(true)
@@ -814,45 +1037,15 @@ local function Draw()
     local least = 1.5 * UIParent:GetEffectiveScale() / math.max(0.01, host:GetEffectiveScale())
     local px = ScreenPixel()
     local quests = ns.QuestGround(mapID, c.all)
-    local byId = {}
-    for i, q in ipairs(quests) do byId[i] = q end
-    table.sort(byId, function(x, y) return x.id < y.id end)
-    -- (a quest keeps the colour it got on this map; a new one takes the first not in use there, so
-    -- neighbours still don't share one. By place in the list, every new quest shifted the others', the
-    -- user 2026-11-08 by the Relay. Kept per map, per character, over a reload)
-    local held
-    if c.colorBy ~= "type" then
-        WaymarkCharDB = WaymarkCharDB or {}
-        WaymarkCharDB.groundColors = WaymarkCharDB.groundColors or {}
-        held = WaymarkCharDB.groundColors[mapID] or {}
-        WaymarkCharDB.groundColors[mapID] = held
-        local here, used = {}, {}
-        for _, q in ipairs(byId) do here[q.id] = true end
-        for id, k in pairs(held) do
-            if here[id] then used[k] = true else held[id] = nil end   -- (gone from this map: its colour free)
-        end
-        for _, q in ipairs(byId) do
-            if not held[q.id] then
-                local k = 1
-                while used[k] and k < #PALETTE do k = k + 1 end
-                if used[k] then k = (q.id % #PALETTE) + 1 end   -- (more quests than colours)
-                held[q.id], used[k] = k, true
-            end
-        end
-    end
-    for _, q in ipairs(byId) do
-        if c.colorBy == "type" then
-            local ok, word = pcall(ns.QuestKind or function() end, q.id)
-            q.groundColor = ok and TYPE_COLORS[word or ""] or PLAIN
-        else
-            q.groundColor = PALETTE[held[q.id]]
-        end
-    end
+    local byId = ns.QuestGroundColourSet(c, mapID, quests)
     -- quests in your log first: a monster or thing several quests want (Un'Goro's
     -- crystals) is drawn once, by the first of them, in its colour; a quest whose
     -- every kind is drawn already takes that colour (the tooltip names them all)
     local order, marks = {}, nil
-    if c.quiet ~= false then
+    local blend = Blend()      -- (the Lab: only the quests asked for are drawn, whatever "quiet" is set to)
+    -- (THE NIGHT'S INK's hour for this draw, once: nothing without the Lab)
+    local inkH = blend and ns.ToldInkHour and ns.ToldInkHour(mapID)
+    if c.quiet ~= false or blend then
         order, marks = Quieten(quests, mapID)
     else
         for i, q in ipairs(quests) do order[i] = q end
@@ -865,6 +1058,9 @@ local function Draw()
     -- Eternal's X went Tools of the Highborne's blue, the user 2026-11-08)
     if marks and c.look ~= "dots" then ShareRings(order) end
     local done, kinds, xSeen = {}, {}, {}
+    local hatch = blend and ns.ToldBlendHatch and ns.ToldBlendHatch() and {} or nil
+    -- (every name's letters, his and ours, for the dots to keep off: OffNames)
+    local nameBoxes = blend and ns.ToldNameBoxes and ns.ToldNameBoxes(mapID) or {}
     for _, q in ipairs(order) do
         Pause()
         -- an objective at one spot alone (Hogger): an inked X there, no ground
@@ -873,9 +1069,33 @@ local function Draw()
             local k = part.item or part.what or "?"
             total[k] = (total[k] or 0) + #part.points
         end
+        -- (how many spots each objective has in all, not only in the camps kept: for the blend's hatching)
+        local many = {}
+        for _, part in ipairs(q.whole or q.parts) do
+            local k = part.item or part.what or "?"
+            many[k] = (many[k] or 0) + #part.points
+        end
+        -- (the Lab's quest marks, the layers. The user, 1 Dec: "Ticks, X's, dots, hatching"; "Layer 2 dots ... A few,
+        -- enough to get the idea of the main areas"; "cap dots at a few camps yes. We can copy how dots does it now and
+        -- tweak as needed". A quest shown as dots is a dot a camp, as a quest not at hand is without the Lab, and an X
+        -- where an objective is at one spot alone. Each quest its own dots, in its own colour)
+        local camped = blend and c.look == "dots" and ns.ToldBlendLevel and ns.ToldBlendLevel(q.id) == 2 or false
+        local campDots
+        -- (the Lab's ONE LADDER, the user, 3 Dec: "1-2 gets X, 3-5 dots, and never hatches at all. Numbers undecided":
+        -- an objective with at most xUp spawns is an X at each, one with at least hatchAt is hatched; the bench's
+        -- sliders, Lab/ToldStroke.lua's ns.ToldBlendXUpTo and ns.ToldBlendHatchAt. Without them: 1 and FEW + 1, as before)
+        local xUp = blend and ns.ToldBlendXUpTo and ns.ToldBlendXUpTo() or 1
+        local hatchAt = blend and ns.ToldBlendHatchAt and ns.ToldBlendHatchAt() or FEW + 1
         -- this quest's kinds not drawn yet
         local own, by = { id = q.id, parts = {} }, nil
-        for _, part in ipairs(q.parts) do
+        if camped then
+            for _, part in ipairs(q.whole or q.parts) do
+                if (many[part.item or part.what or "?"] or 0) <= xUp then
+                    for _, p in ipairs(part.points) do singles[#singles + 1] = p end
+                end
+            end
+        end
+        for _, part in ipairs(camped and {} or q.parts) do
             local p1 = part.points[1]
             if total[part.item or part.what or "?"] == 1 then
                 singles[#singles + 1] = p1
@@ -886,11 +1106,12 @@ local function Draw()
         end
         for _, part in ipairs(q.extra or {}) do own.parts[#own.parts + 1] = part end
         local sh = not q.ringBy and c.look ~= "dots" and #own.parts > 0 and Shape(own, mapID) or nil
-        local same = q.ringBy or (#own.parts == 0 and #singles == 0 and by) or (sh and done[sh.key])
+        local same = not camped and (q.ringBy or (#own.parts == 0 and #singles == 0 and by) or (sh and done[sh.key]))
         if same then q.groundColor = same.groundColor end
-        local col = c.color ~= false and q.groundColor or PLAIN
+        local col = Coloured(c) and q.groundColor or PLAIN
         local r, g, b = col[1], col[2], col[3]
         local qa = q.inLog and a or a * 0.6   -- (quests you could take: fainter)
+        local aged = blend and { r + (PAPER[1] - r) * AGE, g + (PAPER[2] - g) * AGE, b + (PAPER[3] - b) * AGE } or nil
         if same then
             groups[q.id] = groups[same.id]
         else
@@ -908,9 +1129,87 @@ local function Draw()
         end
         if same then
             -- (drawn already)
+        elseif camped then
+            -- (every objective's first camp before any one's second, up to the dots a quest may show; its own dots
+            -- closer than APART cells are one, as the quiet dots are)
+            -- (EVERY CAMP, as the shipped dots: the user, 6 Dec, "Shouldnt we show a dot at every camp, seeing as its not
+            -- the rest-state anymore?" and "Same as shipped kinda?": no cap a quest, none when crowded (5 Dec's "2 or 3" is
+            -- gone with it); the camps are Cropped's, four an objective)
+            local cap, n = #(q.camps or {}), 0
+            local wide = false
+            for _, v in pairs(many) do if v >= hatchAt then wide = true break end end
+            campDots = {}
+            for rank = 1, math.max(cap, FEW) do
+                for _, camp in ipairs(q.camps or {}) do
+                    if (camp.rank or 1) == rank and (many[camp.k or "?"] or 0) > xUp then
+                        local at
+                        for _, d in ipairs(campDots) do
+                            local dx, dy = (d[1] - camp.x) * COLS, (d[2] - camp.y) * ROWS
+                            if dx * dx + dy * dy <= APART * APART then at = d break end
+                        end
+                        if not at and n < cap then
+                            local ox, oy = OffNames(camp, nameBoxes, math.max(px * DOT_PX, cw * 0.8) / W * 1002 / 2)
+                            at = { ox, oy, parts = {} }
+                            campDots[#campDots + 1] = at
+                            n = n + 1
+                        end
+                        if at then
+                            for _, part in ipairs(camp.parts) do at.parts[#at.parts + 1] = part end
+                        end
+                    end
+                end
+            end
+            -- (one dot for a quest that never hatches is no layer: its spawns each a dot, those nearer than a dot's
+            -- width one. Lab/ToldStroke.lua's ns.ToldBlendOneDot; the user, 5 Dec, "either it shows more dots, or it goes
+            -- straight to hatching")
+            if #campDots == 1 and not wide then
+                local one = campDots[1]
+                campDots = {}
+                for _, part in ipairs(q.whole or q.parts) do
+                    if (many[part.item or part.what or "?"] or 0) > xUp then
+                        for _, p in ipairs(part.points) do
+                            local at
+                            for _, d in ipairs(campDots) do
+                                local dx, dy = (d[1] - p[1]) * COLS, (d[2] - p[2]) * ROWS
+                                if dx * dx + dy * dy <= 1.2 then at = d break end
+                            end
+                            if not at then
+                                local ox, oy = OffNames({ x = p[1], y = p[2] }, nameBoxes, math.max(px * DOT_PX, cw * 0.8) / W * 1002 / 2)
+                                at = { ox, oy, parts = {} }
+                                campDots[#campDots + 1] = at
+                            end
+                            at.parts[#at.parts + 1] = part
+                        end
+                    end
+                end
+                if #campDots == 0 then campDots = { one } end
+            end
+            for _, at in ipairs(campDots) do
+                local from = cur and #cur
+                Mark(at[1] * W, at[2] * H, math.max(px * DOT_PX, cw * 0.8), r, g, b, qa)
+                if from then Inked(from, mapID, at[1], at[2], aged, inkH) end
+            end
+            -- (the marks run's audit, Lab/MarksRun.lua: each quest's dots as laid, 0-1 of the map; nil in play)
+            if ns.questGroundAudit then
+                local sp = 0
+                for _, v in pairs(many) do if v > xUp then sp = sp + v end end
+                ns.questGroundAudit[q.id] = { dots = campDots, spawns = sp, wide = wide, size = math.max(px * DOT_PX, cw * 0.8) / W, xs = {} }
+            end
         elseif c.look == "dots" then
             for _, part in ipairs(own.parts) do
-                for _, p in ipairs(part.points) do Mark(p[1] * W, p[2] * H, math.max(px * SPAWN_PX, cw * 0.55), r, g, b, qa) end
+                -- (the Lab's blend: an objective with many spawns is hatched in the quest's colour by the pen, not a
+                -- dot a spawn. The user, 30 Nov: "Every spot upon reaching an area is not good for manyspawned spots.
+                -- Hatching however, might be")
+                if hatch and (many[part.item or part.what or "?"] or 0) >= hatchAt then
+                    hatch[#hatch + 1] = { id = q.id, points = part.points, camps = q.camps,
+                        col = { r + (PAPER[1] - r) * AGE, g + (PAPER[2] - g) * AGE, b + (PAPER[3] - b) * AGE } }
+                else
+                for _, p in ipairs(part.points) do
+                    local from = blend and cur and #cur
+                    Mark(p[1] * W, p[2] * H, math.max(px * SPAWN_PX, cw * 0.55), r, g, b, qa)
+                    if from then Inked(from, mapID, p[1], p[2], aged, inkH) end
+                end
+                end
             end
         elseif sh then
             done[sh.key] = q
@@ -927,15 +1226,35 @@ local function Draw()
                 Haze(f, cw, r, g, b, qa)
             end
         end
+        local ownX = {}
         for _, p in ipairs(singles) do
             local k = string.format("%.4f:%.4f", p[1], p[2])
-            if not xSeen[k] then
+            -- (one quest's X's that would overlap are one X: a spot listed twice a few yards apart drew a doubled X,
+            -- the user, 5 Dec, The Red Crystal, "only one red crystal")
+            local near = false
+            for _, o in ipairs(ownX) do
+                local dx, dy = (o[1] - p[1]) * W, (o[2] - p[2]) * H
+                if dx * dx + dy * dy < (cw * 1.6) ^ 2 then near = true break end
+            end
+            if not near then ownX[#ownX + 1] = p end
+            if not xSeen[k] and not near then
                 xSeen[k] = true
                 -- (as the dots: the quest's colour, aged, on a dark ink edge. In a dark shade of it, it
                 -- was the map's own brown-red and sank into the ridges, the user)
                 local x, y, s = p[1] * W, p[2] * H, cw * 0.95
+                -- (off a name's letters, as the dots: a few pixels aside, the place it marks still under it. The X's of
+                -- 3 Dec on the painter's letters, and the catcher's of 5 Dec, tools\marks_run.py audit)
+                if blend then
+                    local ox, oy = OffNames({ x = p[1], y = p[2] }, nameBoxes, s * 1.1 / W * 1002)
+                    x, y = ox * W, oy * H
+                end
                 local th = math.max(least * 2, cw * 0.42)
                 local xr, xg, xb, xa = r + (PAPER[1] - r) * AGE, g + (PAPER[2] - g) * AGE, b + (PAPER[3] - b) * AGE, math.min(1, qa * 1.4)
+                -- (a quest sharing another's ground draws no ground of its own, so no list: under the Lab its X's
+                -- pieces are kept apart, gr.loose, for the night's ink alone; nothing else walks them)
+                local loose = blend and not cur and groups[q.id] and {}
+                if loose then cur = loose end
+                local from = blend and cur and #cur
                 local function Stroke(x1, y1, x2, y2, w)
                     Segment(x1, y1, x2, y2, w + math.max(least * 1.5, th * 0.5), 0.13, 0.09, 0.06, 0.9 * xa, th * 0.3, th * 0.3, false, x, y)
                     Segment(x1, y1, x2, y2, w, xr, xg, xb, xa, th * 0.3, th * 0.3, true, x, y)
@@ -955,18 +1274,66 @@ local function Draw()
                     Stroke(x - s, y - s, x + s, y + s, th)
                     Stroke(x - s, y + s, x + s, y - s, th)
                 end
+                if from then Inked(from, mapID, p[1], p[2], { xr, xg, xb }, inkH) end
                 local gr = groups[q.id]
+                if loose then
+                    cur = nil
+                    gr.loose = gr.loose or {}
+                    for _, e in ipairs(loose) do gr.loose[#gr.loose + 1] = e end
+                end
                 if gr and gr.xs then gr.xs[#gr.xs + 1] = { x, y } end
+                if ns.questGroundAudit and ns.questGroundAudit[q.id] then
+                    local xl = ns.questGroundAudit[q.id].xs
+                    xl[#xl + 1] = { x / W, y / H, s * 1.1 / W }
+                end
             end
         end
         if not same then HushNow(groups[q.id], q.id) end
         cur = nil
-        for _, part in ipairs(q.parts) do
-            for _, p in ipairs(part.points) do drawn[#drawn + 1] = { p[1], p[2], q, part } end
+        -- (the Lab's blend: a hatched objective answers the pointer wherever its hatching lies, which is over EVERY
+        -- spawn's ground, not only its camps'. The user, 30 Nov, the pointer on hatching: "This no tooltip on hover
+        -- needs fixing too". Its fifth field: hatched, for the reach in Hover)
+        local hatched = {}
+        if hatch and c.look == "dots" and not camped then
+            for _, part in ipairs(q.whole or q.parts) do
+                local k = part.item or part.what or "?"
+                if (many[k] or 0) >= hatchAt then
+                    hatched[k] = true
+                    for _, p in ipairs(part.points) do drawn[#drawn + 1] = { p[1], p[2], q, part, true } end
+                end
+            end
+        end
+        if camped then
+            -- (shown as dots: it answers the pointer at its dots and its X, nowhere else)
+            for _, d in ipairs(campDots or {}) do
+                for _, part in ipairs(d.parts) do drawn[#drawn + 1] = { d[1], d[2], q, part } end
+            end
+            for _, part in ipairs(q.whole or q.parts) do
+                if (many[part.item or part.what or "?"] or 0) <= xUp then
+                    for _, p in ipairs(part.points) do drawn[#drawn + 1] = { p[1], p[2], q, part } end
+                end
+            end
+        else
+            for _, part in ipairs(q.parts) do
+                if not hatched[part.item or part.what or "?"] then
+                    for _, p in ipairs(part.points) do drawn[#drawn + 1] = { p[1], p[2], q, part } end
+                end
+            end
+            -- (the Lab: the pointer on a dot turns its quest's dots into hatching, and the dot's place is a camp's
+            -- middle, which may be no spawn's ground. Hatched, the quest still answers there: it must not leave the
+            -- pointer, go back to dots, and so on round. The lesson of the quiet dots below, 2026-11-08)
+            if blend and next(hatched) then
+                for _, camp in ipairs(q.camps or {}) do
+                    if hatched[camp.k or "?"] then
+                        for _, part in ipairs(camp.parts) do drawn[#drawn + 1] = { camp.x, camp.y, q, part } end
+                    end
+                end
+            end
         end
     end
     -- the quests not at hand: a dot at each camp, a shared one where they meet
-    if marks and not ns.IsShown("spots") then
+    -- (the Lab's blend: at rest a quest is a tick under its place's name, no dot)
+    if marks and not ns.IsShown("spots") and not blend then
         local seen, dotted = {}, {}
         -- (only the quiet quests' dots share a place: a quest at hand doesn't pull another's dot onto
         -- its own spot. Buzzbox 827's crawler dot sat on the fishing quest's X, the user 2026-11-08)
@@ -1001,7 +1368,7 @@ local function Draw()
         for _, m in ipairs(marks) do
             Pause()
             local q = m.q
-            local col = c.color ~= false and q.groundColor or PLAIN
+            local col = Coloured(c) and q.groundColor or PLAIN
             local qa = q.inLog and a or a * 0.6
             cur = {}
             groups[q.id] = { tex = cur, cw = cw, th = math.max(least * 1.5, cw * 0.36), col = col, area = 1, xs = {} }
@@ -1032,7 +1399,7 @@ local function Draw()
         local off = c.look == "dots" and cw * 0.9 or REACH * cw * 0.95
         for _, q in ipairs(order) do
             if q.inLog then
-                local col = c.color ~= false and q.groundColor or PLAIN
+                local col = Coloured(c) and q.groundColor or PLAIN
                 -- (an objective's spots all told: an item many monsters drop isn't
                 -- lone because one of them is a single named one)
                 local total = {}
@@ -1064,6 +1431,8 @@ local function Draw()
     DropLeft()
     Pause()
     if ns.QuestGroundRelight then ns.QuestGroundRelight() end
+    -- (what the pen hatches: handed over whole, when this drawing is done)
+    if ns.ToldBlendGrounds then pcall(ns.ToldBlendGrounds, mapID, hatch) end
 end
 
 -- Light --------------------------------------------------------------------------
@@ -1080,6 +1449,13 @@ end
 -- textures of the lit quests only, on their own frame, faded in.
 local GOLD = { 0.94, 0.76, 0.32 }
 local HUSH = 0.33
+-- (the Lab's quest marks, both asked for by the user on 1 Dec, nothing of the light itself changed: "Focus this quest
+-- ... mutes all other to the degree spots hover does today", and the bench's slider for "how much others are hidden
+-- when one is hovered". Without the Lab's marks: as ever, HUSH while a quest is hovered or found)
+local function Hush() return ns.ToldBlendHush and ns.ToldBlendHush() or HUSH end
+local function Hushes(st)
+    return st.hover or st.map or (st.focus and ns.ToldBlendOn and ns.ToldBlendOn()) or false
+end
 -- (fresh: the pieces of quests lit just now, fading in; fresh.on: what's drawn now
 -- is one of those. Ones lit before stay as they are: a focused quest's gold and
 -- arrow no longer faded in again on every click in the log)
@@ -1140,11 +1516,11 @@ end
 HushNow = function(gr, id)
     if not gr or Cfg().hush == false then return end
     local any = false
-    for _, st in pairs(states) do if st.hover or st.map then any = true break end end
+    for _, st in pairs(states) do if Hushes(st) then any = true break end end
     if not any then return end
     local st = states[id]
     if st and (st.hover or st.map or st.page or st.focus) then return end
-    Tint(gr, HUSH, 1)
+    Tint(gr, Hush(), 1)
     touched[gr] = true
 end
 
@@ -1254,14 +1630,14 @@ local function Relight(fadeIn)
             if how then
                 lit[gr] = lit[gr] or {}
                 if how == "gilt" or not lit[gr].how then lit[gr].how = how end
-                if st.hover or st.map then hush = true end
+                if Hushes(st) then hush = true end
             end
         end
     end
     if hush and c.hush ~= false then
         for _, gr in pairs(groups) do
             if not (lit[gr] and lit[gr].how) and not touched[gr] then
-                Tint(gr, HUSH, 1)
+                Tint(gr, Hush(), 1)
                 touched[gr] = true
             end
         end
@@ -1327,6 +1703,25 @@ local function Relight(fadeIn)
     -- the newly lit gold fades in (its pieces' alpha, a few frames)
     if #gpool.fresh > 0 then fade = 0 end
 end
+-- the hour moved on (Lab/ToldStroke.lua's ns.ToldRehour, only when the hour's tint really changed): the X and dots laid
+-- with the night's ink take it again. Colours only, nothing laid; nothing without the Lab's layers
+function ns.QuestGroundReink()
+    if not (Blend() and map and ns.ToldInkShown) then return end
+    local mapID = map:GetMapID()
+    local H = ns.ToldInkHour and ns.ToldInkHour(mapID)      -- (the hour once a pass)
+    local seen = {}      -- (a quest sharing another's ground shares its group: walked once)
+    for _, gr in pairs(groups) do
+        if not seen[gr] then
+            seen[gr] = true
+            for _, e in ipairs(gr.tex or {}) do
+                if e.ink then NightInk(e, mapID, H) end
+            end
+            for _, e in ipairs(gr.loose or {}) do
+                if e.ink then NightInk(e, mapID, H) end
+            end
+        end
+    end
+end
 ns.QuestGroundRelight = function(fadeIn)
     local ok, err = pcall(Relight, fadeIn)
     if not ok then ns.Log("Quest ground light:", tostring(err)) end
@@ -1349,6 +1744,14 @@ function ns.QuestGroundLight(s)
     ns.QuestGroundRelight(true)
 end
 
+-- (for the Lab's blend, Lab/ToldStroke.lua: the quests in focus or found on the map, added to the set given)
+function ns.QuestGroundHeld(into)
+    for id, st in pairs(states) do
+        if st.focus or st.map then into[id] = true end
+    end
+    return into
+end
+
 -- Hover --------------------------------------------------------------------------
 
 local tipShown, tipKey, tipQuest, tipInLog   -- (tipQuest: the first quest in the tooltip, a click opens it)
@@ -1356,6 +1759,11 @@ local tipShown, tipKey, tipQuest, tipInLog   -- (tipQuest: the first quest in th
 -- seen: for /bfi check, what the last look found)
 local onGround, seenOver, seenHits, seenOwner = false, false, 0, "none"
 local glowing = false   -- (we lit a quest by hovering it: it's ours to let go, even with the tooltip long gone)
+-- (THE BLINK, 8 Dec, the user: "hovering it makes it blink in and out like 5+ times a second switching between dot and
+-- hatching". The quest marks: a quest pointed at on the map shows its hatching, and its dot, stepped off a name's
+-- letters, is no longer what answers there: let go, back to dots, pointed again. So the spot that pointed a quest owns
+-- the pointer until the pointer leaves that spot's reach, whatever the pointing redrew. mockups/told-marks/work/blink/)
+local hold   -- { x, y, id, r2 }: the spot, 0-1 of the map, and its reach squared
 function ns.QuestGroundUnderMouse() return onGround end
 -- a click on ground opens its quest's page, as a spot's or turn-in's click does
 -- (the quest window shown, questlog.fromPins)
@@ -1363,10 +1771,23 @@ local function ClickOpens()
     local q = ns.db and ns.db.questlog
     return q and q.shown and q.fromPins and ns.OpenQuest and true or false
 end
--- the tooltip up is ground's: ours, or Questie's over it (questie.tooltip)
+-- the tooltip up is ground's: ours, or Questie's over it (questie.tooltip), or the glass one (One log on, Pin.lua)
 local function TipOurs()
+    if ns.GlassTipHost and ns.GlassTipHost() == host then return true end
+    if not GameTooltip:IsShown() then return false end
     local owner = GameTooltip:GetOwner()
     return owner == host or (owner and owner == (ns.QuestTipProxy and ns.QuestTipProxy()))
+end
+-- (the hover's order, once: a new function at every look was garbage. Its tables are the look's scratch)
+local function HitOrder(a, b)
+    local on, size, rank = SCRATCH.on, SCRATCH.size, SCRATCH.rank
+    local qa, qb = a[2][3], b[2][3]
+    if qa ~= qb then
+        if (on[qa] or false) ~= (on[qb] or false) then return on[qa] == true end
+        if size[qa] ~= size[qb] then return size[qa] < size[qb] end
+        return qa.id < qb.id
+    end
+    return (rank[qa][a[2][4].what or ""] or 0) < (rank[qb][b[2][4].what or ""] or 0)
 end
 local function Hover()
     local c = Cfg()
@@ -1375,7 +1796,12 @@ local function Hover()
     if over and ((ns.caveView and ns.caveView:IsVisible()) or (ns.DungeonMapShown and ns.DungeonMapShown())) then
         over = false
     end
+    -- (the glass one too, One log on: a pin's, or ground's own. Not a place's of Quest marks: as before, it is not seen)
     local owner = GameTooltip:IsShown() and GameTooltip:GetOwner()
+    if not owner and ns.GlassTipHost then
+        local g, kind = ns.GlassTipHost()
+        if kind ~= "place" then owner = g end
+    end
     -- (ours, or Questie's over this ground, questie.tooltip)
     local mine = owner == host or (tipShown and owner and owner == (ns.QuestTipProxy and ns.QuestTipProxy()))
     -- (the minimap's blip names don't count: it lies over the map docked, and ground goes first)
@@ -1386,6 +1812,8 @@ local function Hover()
         -- (a spot's own glow is its pin's to end. Any other: ours goes, or it stayed lit beside
         -- the next quest you picked, with the mouse never crossing open map)
         if glowing and owner.bfiGroup ~= "spots" and ns.HoverQuestGlow then ns.HoverQuestGlow(nil) end
+        -- (ground's own glass goes too: unlike the game's tooltip, another owner does not take it. The code critic)
+        if ns.GlassTipHide then ns.GlassTipHide(host) end
         tipShown, glowing = false, false
         return
     end
@@ -1396,12 +1824,13 @@ local function Hover()
         tipShown = false
         return
     end
-    local hits = {}
+    local hits = Empty(SCRATCH.hits)
+    local pairsUsed, ranksUsed = 0, 0   -- (the scratch's pairs and rank tables taken this look)
     if over then
         local x, y = map:GetNormalizedCursorPosition()
         -- haze and rings: inside a quest's ground counts, as drawn (its field over
         -- the edge at the cursor's cell); dots: near a spawn, as before
-        local inside = {}
+        local inside = Empty(SCRATCH.inside)
         if c.look ~= "dots" then
             local col, row = math.floor(x * COLS), math.floor(y * ROWS)
             if col >= 0 and col < COLS and row >= 0 and row < ROWS then
@@ -1414,30 +1843,68 @@ local function Hover()
         -- each quest's things: the nearest spawn of each. (The reach is a share of the map: it shrinks
         -- with the zoom as the dots do, or close up every spot caught the mouse from far off, the
         -- user 2026-11-08)
-        local best = {}
+        local best = Empty(SCRATCH.best)
         local reach = HOVER * ZoomThin()
+        -- (the Lab's blend: a hatched spawn answers as far as its hatching lies. Hatching is laid on the map and grows
+        -- with it, so its reach does not thin with the zoom as the dots' does: zoomed in, most of a hatched ground
+        -- gave no tooltip; zoomed out, a tooltip came up well off the hatching)
+        local hatchReach = ns.ToldBlendHatchReach and ns.ToldBlendHatchReach() or reach
+        -- (THE HOVER IS THE FIELD, 3 Dec, the user: "I can hover clearly hatched ground in many many places without any
+        -- hover-action going on". The reach above is round spawns; the field drawn is turned blobs, wider. Inside a
+        -- shown field's drawn blob its quest answers as at its nearest hatched spawn: Lab/ToldStroke.lua's
+        -- ns.ToldBlendFieldAt, nil when no field is there or a place's name is pointed at)
+        local field = ns.ToldBlendFieldAt and ns.ToldBlendFieldAt(map.GetMapID and map:GetMapID(), x, y) or nil
+        local far
         for _, d in ipairs(drawn) do
             local dx, dy = (d[1] - x) * 1.5, d[2] - y
             local d2 = dx * dx + dy * dy
             local gr = groups[d[3].id]
-            if d2 < reach * reach or (gr and inside[gr]) then
+            local r = d[5] and hatchReach or reach
+            if d2 < r * r or (gr and inside[gr]) then
                 local k = tostring(d[3].id) .. (d[4].what or "")
                 if not best[k] then
-                    best[k] = { d2, d }
-                    hits[#hits + 1] = best[k]
+                    pairsUsed = pairsUsed + 1
+                    local pr = SCRATCH.pairs[pairsUsed]
+                    if not pr then pr = {} SCRATCH.pairs[pairsUsed] = pr end
+                    pr[1], pr[2] = d2, d
+                    best[k] = pr
+                    hits[#hits + 1] = pr
                 elseif d2 < best[k][1] then
                     best[k][1], best[k][2] = d2, d
                 end
+            elseif d[5] and field and field[d[3].id] then
+                far = far or Empty(SCRATCH.far)
+                local f = far[d[3].id]
+                if not f then
+                    pairsUsed = pairsUsed + 1
+                    f = SCRATCH.pairs[pairsUsed]
+                    if not f then f = {} SCRATCH.pairs[pairsUsed] = f end
+                    f[1], f[2] = d2, d
+                    far[d[3].id] = f
+                elseif d2 < f[1] then f[1], f[2] = d2, d end
+            end
+        end
+        -- (a quest under the pointer by its field alone: its nearest hatched spawn's objective answers)
+        if far then
+            for id, f in pairs(far) do
+                local got = false
+                for _, h in ipairs(hits) do
+                    if h[2][3].id == id then got = true break end
+                end
+                if not got then hits[#hits + 1] = f end
             end
         end
         -- a steady order: the smallest ground first (a small spot inside a big area is
         -- what you're pointing at; it's the one lit), then by quest, then each quest's
         -- own order of things. (Sorting by distance made lines jump as the cursor moved.)
-        local rank, size = {}, {}
+        local rank, size = Empty(SCRATCH.rank), Empty(SCRATCH.size)
         for _, h in ipairs(hits) do
             local q = h[2][3]
             if not rank[q] then
-                rank[q] = {}
+                ranksUsed = ranksUsed + 1
+                local rk = SCRATCH.ranks[ranksUsed]
+                if rk then Empty(rk) else rk = {} SCRATCH.ranks[ranksUsed] = rk end
+                rank[q] = rk
                 local n = 0
                 -- (by name: quiet has a quest's parts both whole, at its dot, and cut to its camp)
                 for i, part in ipairs(q.whole or q.parts) do
@@ -1452,33 +1919,44 @@ local function Hover()
         -- (a spot the cursor is on comes first: For Love Eternal's lone X, in reach, was lit while the
         -- cursor sat on a blue dot of Tools of the Highborne beside it, the user 2026-11-08)
         local onR2 = (reach * 0.45) ^ 2
-        local on = {}
+        local on = Empty(SCRATCH.on)
         for _, h in ipairs(hits) do
             local q = h[2][3]
             if h[1] <= onR2 then on[q] = true end
         end
-        table.sort(hits, function(a, b)
-            local qa, qb = a[2][3], b[2][3]
-            if qa ~= qb then
-                if (on[qa] or false) ~= (on[qb] or false) then return on[qa] == true end
-                if size[qa] ~= size[qb] then return size[qa] < size[qb] end
-                return qa.id < qb.id
-            end
-            return (rank[qa][a[2][4].what or ""] or 0) < (rank[qb][b[2][4].what or ""] or 0)
-        end)
+        table.sort(hits, HitOrder)
         for i = 1, #hits do hits[i] = hits[i][2] end
+        -- (the spot that pointed a quest keeps it while the pointer stays in its reach: first, or the only one)
+        if hold and not (hold.id == ns.toldPointed and Blend() and not (ns.ToldClickFresh and ns.ToldClickFresh(hold.id))
+                         and ((hold.x - x) * 1.5) ^ 2 + (hold.y - y) ^ 2 < hold.r2) then hold = nil end
+        if hold then
+            local ours, others = Empty(SCRATCH.ours), Empty(SCRATCH.others)
+            for _, d in ipairs(hits) do if d[3].id == hold.id then ours[#ours + 1] = d else others[#others + 1] = d end end
+            if #ours == 0 then
+                seenHits, onGround = 0, true
+                return
+            end
+            for _, d in ipairs(others) do ours[#ours + 1] = d end
+            hits = ours
+        elseif hits[1] and Blend() then
+            local d = hits[1]
+            local r = d[5] and hatchReach or reach
+            if ((d[1] - x) * 1.5) ^ 2 + (d[2] - y) ^ 2 < r * r then hold = { x = d[1], y = d[2], id = d[3].id, r2 = r * r } end
+        end
         for i = #hits, 13, -1 do hits[i] = nil end   -- (12: an item's many droppers fold to one line)
     end
+    if not over then hold = nil end
     seenHits = #hits
     onGround = #hits > 0
     if #hits == 0 then
         if tipShown and mine then ns.QuestTooltipLeave() end
+        if ns.GlassTipHide then ns.GlassTipHide(host) end   -- (only ground's own glass; see above)
         if glowing and ns.HoverQuestGlow then ns.HoverQuestGlow(nil) end
         tipShown, glowing = false, false
         return
     end
     -- (the same things under the cursor: the tooltip stays as it is, following it)
-    local keys = {}
+    local keys = Empty(SCRATCH.keys)
     for i, d in ipairs(hits) do keys[i] = tostring(d[3].id) .. (d[4].what or "") end
     local key = table.concat(keys, "|") .. (IsShiftKeyDown() and "+shift" or "")   -- (Shift shows the droppers)
     if tipShown and mine and key == tipKey then return end
@@ -1491,12 +1969,32 @@ local function Hover()
     -- questie.tooltip on)
     local rows = {}
     for i, d in ipairs(hits) do rows[i] = { quest = d[3], part = d[4] } end
-    local folded = false
+    local folded, glass = false, false
     if not (ns.GroundQuestieTip and ns.GroundQuestieTip(host, rows)) then
-        GameTooltip:SetOwner(host, "ANCHOR_CURSOR_RIGHT", 12, 12)
-        folded = ns.QuestSpotLines(rows, c.drops)
+        -- (One log on: the glass, Pin.lua's ns.QuestSpotGlass, each quest's tick in its ground's colour; the hints in it
+        -- only with Shift. Off: the game's tooltip, as before)
+        if ns.QuestSpotGlass then
+            local cols = {}
+            for _, row in ipairs(rows) do
+                local q = row.quest
+                if not cols[q.id] then
+                    local col = (Coloured(c) and q.groundColor) or PLAIN
+                    cols[q.id] = { col[1] + (PAPER[1] - col[1]) * AGE, col[2] + (PAPER[2] - col[2]) * AGE, col[3] + (PAPER[3] - col[3]) * AGE }
+                end
+            end
+            glass = ns.QuestSpotGlass(host, rows, cols, map:GetMapID(),
+                { ClickOpens() and { "Click", "open in quest log" } or nil, { "Right-click", "its menu" } })
+        end
+        if not glass then
+            GameTooltip:SetOwner(host, "ANCHOR_CURSOR_RIGHT", 12, 12)
+            folded = ns.QuestSpotLines(rows, c.drops)
+        end
     end
     tipQuest, tipInLog = hits[1][3].id, hits[1][3].inLog
+    if glass then
+        tipShown = true
+        return
+    end
     -- (the hints' "Hold Shift" also covers what's folded away)
     if ns.Hints then
         if not IsShiftKeyDown() then
@@ -1514,24 +2012,90 @@ end
 -- what's drawn depends on: the map, the settings, and which quests show with how
 -- many spots (not every quest log update: most change nothing here)
 local sigList, sigQuests
+-- (the parts in the tick's own table, refilled at each look, and their names, the same strings every time: no table, and
+-- no string that is not already there, while nothing changes. The garbage hunt, 8 Dec)
+local sigParts, sigWhy = SCRATCH.parts, {}
+local function Put(v, name)
+    local n = #sigParts + 1
+    sigParts[n], sigWhy[n] = v, name
+end
+-- (where you stand, asked of the game only when you moved: its answer is a new table each call, 1.82 KB in game. The
+-- player's place in the world is free to ask; while it, the map and the instance stay, the map's answer stays too.
+-- Without the world's place (an instance that hides it): asked every look, as before)
+local walk = {}
+local function Walked(mapID)
+    local wy, wx, _, inst
+    if UnitPosition then wy, wx, _, inst = UnitPosition("player") end
+    if wx and walk.map == mapID and walk.x == wx and walk.y == wy and walk.inst == inst then return walk.key end
+    local pos = C_Map.GetPlayerMapPosition(mapID, "player")
+    local key = pos and (math.floor(pos.x * WALK) .. "," .. math.floor(pos.y * WALK)) or nil
+    walk.map, walk.x, walk.y, walk.inst, walk.key = wx and mapID, wx, wy, inst, key
+    return key
+end
+-- (the near X's key: the same list, map and place in the world give the same answer; NearLone asks the game again)
+local near = {}
+local function NearKey(list, mapID)
+    local wy, wx, _, inst
+    if UnitPosition then wy, wx, _, inst = UnitPosition("player") end
+    if wx and near.list == list and near.map == mapID and near.x == wx and near.y == wy and near.inst == inst then
+        return near.key
+    end
+    local _, key = NearLone(list, mapID)
+    near.list, near.map, near.x, near.y, near.inst, near.key = wx and list, mapID, wx, wy, inst, key
+    return key
+end
 local function Signature()
     local c = Cfg()
     local mapID = map:GetMapID()
     local canvas = map:GetCanvas()
-    local parts = { tostring(mapID), tostring(ns.IsShown("ground") and not ns.Perf("ground")), tostring(c.alpha), tostring(c.all),
-        tostring(c.look), tostring(c.color), tostring(c.colorBy), tostring(math.floor(canvas:GetWidth() + 0.5)),
-        tostring(c.arrows), tostring(ns.IsShown("turnins")),
-        -- (turn-ins come and go with the log, not with the ground's list)
-        c.arrows ~= false and tostring(ns.QuestVersion and ns.QuestVersion()) or "", tostring(c.quiet), tostring(FitScale()) }
-    if c.quiet ~= false and mapID then
+    Empty(sigParts)
+    Put(tostring(mapID), "map")
+    Put(tostring(ns.IsShown("ground") and not ns.Perf("ground")), "shown")
+    Put(tostring(c.alpha), "alpha")
+    Put(tostring(c.all), "all")
+    Put(tostring(c.look), "look")
+    Put(tostring(c.color), "colour")
+    Put(tostring(c.colorBy), "colour by")
+    Put(tostring(MarksRule(c)), "the marks' colours")     -- (Drawn as switched: Dots only's colours or the marks')
+    Put(tostring(math.floor(canvas:GetWidth() + 0.5)), "map size")
+    Put(tostring(c.arrows), "arrows")
+    Put(tostring(ns.IsShown("turnins")), "turn-ins")
+    -- (turn-ins come and go with the log, not with the ground's list)
+    Put(c.arrows ~= false and tostring(ns.QuestVersion and ns.QuestVersion()) or "", "quest log")
+    Put(tostring(c.quiet), "quiet")
+    Put(tostring(FitScale()), "zoom")
+    -- (each part's name, for the record: "QuestGround redraw: <the first that changed>")
+    if (c.quiet ~= false or Blend()) and mapID then
         -- (what's at hand, and where you are, in big steps: a few rings, so it's a quick redraw)
-        parts[#parts + 1] = tostring(stateKey) .. tostring(ns.IsShown("spots"))
+        if Blend() then
+            -- (THE HOVER, 7 Dec, the Lab's marks: what the drawing reads, never how a quest is lit. The quests at hand, each
+            -- one's layer, and the Lab's numbers Draw reads. Hovered, in focus, the others hushed: Relight's, which the light
+            -- calls itself. The whole ns.ToldBlendKey() here (how each is asked for: pointed, in focus, kept) redrew every
+            -- quest at hand at every hover, though nothing drawn changed: the user, 7 Dec, "hovering still noticeable drop
+            -- in frames"; mockups/told-marks/work/hover/)
+            local ids = Empty(SCRATCH.ids)
+            for id in pairs(AtHand(Empty(SCRATCH.at))) do ids[#ids + 1] = id end
+            table.sort(ids)
+            -- (each quest at hand by what this file draws of it, not by its layer: its camps' dots at layer 2 (Draw's
+            -- `camped`), else its spots. Hatching and rest draw the same here, the pen hatches; a layer change between
+            -- them redrew every quest for nothing. The release review, 8 Dec)
+            for i, id in ipairs(ids) do ids[i] = id .. ((ns.ToldBlendLevel and ns.ToldBlendLevel(id) == 2) and "=d" or "=s") end
+            Put(table.concat(ids, ",") .. tostring(ns.IsShown("spots")), "at hand")
+            local b = SCRATCH.blend
+            b[1], b[2], b[3] = tostring(ns.ToldBlendXUpTo and ns.ToldBlendXUpTo()),
+                tostring(ns.ToldBlendHatchAt and ns.ToldBlendHatchAt()), tostring(ns.ToldBlendHatch and ns.ToldBlendHatch())
+            b[4], b[5] = tostring(ns.ToldBlendDots and ns.ToldBlendDots()), tostring(ns.ToldBlendHush and ns.ToldBlendHush())
+            Put("blend" .. table.concat(b, ":"), "the Lab's numbers")
+        else
+            Put(tostring(stateKey) .. tostring(ns.IsShown("spots")), "at hand")
+            if ns.ToldBlendKey then Put("blend" .. tostring(ns.ToldBlendKey()), "the Lab's key") end
+        end
         if ns.RouteNow then
             local route, at = ns.RouteNow()
-            parts[#parts + 1] = tostring(route) .. tostring(at)
+            Put(tostring(route) .. tostring(at), "route")
         end
-        local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-        if pos then parts[#parts + 1] = math.floor(pos.x * WALK) .. "," .. math.floor(pos.y * WALK) end
+        local key = Walked(mapID)
+        if key then Put(key, "walked") end
     end
     if ns.IsShown("ground") and c.look ~= "pins" and not ns.Perf("ground") and mapID and ns.QuestGround then
         -- (QuestData keeps its list until the quests change: summed again only then)
@@ -1545,13 +2109,13 @@ local function Signature()
             end
             sigList, sigQuests = list, table.concat(qs, ":")
         end
-        parts[#parts + 1] = sigQuests
-        if c.quiet ~= false then
-            local _, key = NearLone(list, mapID)
-            parts[#parts + 1] = "near" .. key
+        Put(sigQuests, "quests")
+        if c.quiet ~= false and not Blend() then
+            Put("near" .. NearKey(list, mapID), "near")
         end
     end
-    return table.concat(parts, ":")
+    -- (the parts themselves, compared one by one by the tick: no joined string at every look)
+    return sigParts, sigWhy
 end
 
 function ns.SetupQuestGround(m)
@@ -1604,7 +2168,7 @@ function ns.SetupQuestGround(m)
     -- the quest whose dot's tooltip is up (Lab/Relay.lua's strip), or nil
     function ns.QuestGroundTipQuest() return tipShown and tipQuest or nil end
     function ns.QuestGroundMenuAt()
-        if not (tipShown and tipQuest and GameTooltip:IsShown() and TipOurs() and ns.QuillMenu) then return end
+        if not (tipShown and tipQuest and TipOurs() and ns.QuillMenu) then return end
         local id, items = tipQuest, {}
         if ns.OpenQuest then items[#items + 1] = { "quest details", function() ns.OpenQuest(id) end } end
         if tipInLog and ns.ToggleFocus then
@@ -1628,6 +2192,7 @@ function ns.SetupQuestGround(m)
         end
         if #items == 0 then return end
         GameTooltip:Hide()
+        if ns.GlassTipHide then ns.GlassTipHide(host) end
         ns.QuillMenu(items)
         return true
     end
@@ -1640,20 +2205,45 @@ function ns.SetupQuestGround(m)
             if button ~= "LeftButton" or IsModifierKeyDown() or not downX then return end
             local x, y = GetCursorPosition()
             if math.abs(x - downX) + math.abs(y - downY) > 6 * UIParent:GetEffectiveScale() then return end
-            if tipShown and tipQuest and GameTooltip:IsShown() and TipOurs() and ClickOpens() then
+            -- (a painter's name under the pointer: the click is the place's, never one quest of ground's choosing. The
+            -- user, 3 Dec: "Clicking one of our written map-names opens a quest that is there. That seems random, it can
+            -- have multiple quests there." Since 6 Dec a name's left click only steps its marks up (the clicks as one
+            -- ladder, Lab/ToldStroke.lua), and the log is its right click's menu. The user: "Left click should stop
+            -- opening the log when used on the name. rightclick>menu does that")
+            local place
+            if ns.ToldBlendPlacePointed then place = ns.ToldBlendPlacePointed() end
+            if place then return end
+            -- (with the Lab's quest marks a left click steps the quest's layer, Lab/ToldStroke.lua's ns.ToldBlendDotClick, and
+            -- its log is the right click's menu: the user, 6 Dec, "leftclicking on the X opens the quest"; "Yes, X has to step
+            -- too")
+            if ns.ToldBlendOn and ns.ToldBlendOn() then return end
+            if tipShown and tipQuest and TipOurs() and ClickOpens() then
                 ns.OpenQuest(tipQuest)
             end
         end)
     end
-    local last, t, job = nil, 0, nil
+    local t, job = 0, nil
+    -- (the signature's parts as last drawn, a copy; a first drawing done, for the record; a draw finished last frame)
+    local lastParts, drawnOnce, drawnLast = {}, false, false
+    -- (the Lab's blend: a quest asked for is looked at on the next frame, not up to a tenth of a second on)
+    function ns.QuestGroundSoon() t = 1 end
     local ticker = ns.TimedFrame("QuestGround tick", map)
     ticker:SetScript("OnUpdate", function(_, e)
+        -- (THE HOVER, 7 Dec, for the record: the length of the one frame after a drawing finished, the game's own work on
+        -- what we laid included; set beside the frames' mean it says what the game pays after us)
+        if drawnLast then
+            drawnLast = false
+            if ns.CostAdd then ns.CostAdd("Frame after ground draw", debugprofilestop() - e * 1000) end
+        end
         -- (each part timed on its own for /bfi check: the tick had calls up to 33 ms, 2026-11-08)
         if job then                                  -- (a drawing under way: its next slice)
             t0 = debugprofilestop()
+            local R = ns.toldRec      -- (the first look's recorder, Lab/MarksDev.lua: nil without the dev copy)
+            if R then R.In("dots (quest ground's draw)") end
             local ok, err = coroutine.resume(job)
+            if R then R.Out() end
             if not ok then ns.Log("Quest ground:", tostring(err)) end
-            if coroutine.status(job) == "dead" then job = nil end
+            if coroutine.status(job) == "dead" then job, drawnLast = nil, true end
             if ns.CostAdd then ns.CostAdd("QuestGround draw slice", t0) end
         end
         t = t + e
@@ -1661,10 +2251,20 @@ function ns.SetupQuestGround(m)
         t = 0
         if not ns.db then return end
         local ts = debugprofilestop()
-        local ok, sig = pcall(Signature)
+        local ok, parts, why = pcall(Signature)
         if ns.CostAdd then ns.CostAdd("QuestGround signature", ts) end
-        if ok and sig ~= last then
-            last = sig
+        -- (the first part that differs from the last drawn: none, nothing to draw. It names the redraw for the record)
+        local changed
+        if ok then
+            for i = 1, math.max(#parts, #lastParts) do
+                if parts[i] ~= lastParts[i] then changed = why[i] or tostring(i) break end
+            end
+        end
+        if changed then
+            -- (for the record: the first part that changed, by name; a call each, no time. Not the very first drawing)
+            if ns.CostAdd and drawnOnce then ns.CostAdd("QuestGround redraw: " .. changed, debugprofilestop()) end
+            drawnOnce = true
+            for i = 1, math.max(#parts, #lastParts) do lastParts[i] = parts[i] end
             job = coroutine.create(Draw)             -- (a new one replaces one under way)
         end
         if not job then

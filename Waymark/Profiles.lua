@@ -64,6 +64,7 @@ function ns.UpdateProfile()
     if not ns.db then return end
     local now = Detect()
     local changed = now ~= active
+    if changed and ns.Play then ns.Play("layers", active, now) end   -- (the Lab's play record; no build has it)
     active = now
     ApplyMapVisibility()
     -- also redraw when only the profile's contents changed (edited in settings)

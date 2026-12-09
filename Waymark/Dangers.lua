@@ -295,6 +295,31 @@ function ns.DangersBossLines(inst, boss, said)
     end
 end
 
+-- the same as rows for our glass tooltip (Dungeon.lua's ns.DungeonBossGlass, One log on): out gets them; seen[e]: a
+-- danger said already, not again (the one at the book's mark, ns.DangersNoteRows, may be his too)
+local function GlassHand()
+    local c = Cfg()
+    if c and c.dangersPlainHand then return nil, 11.5 end
+    return HAND, 15
+end
+function ns.DangersBossRows(inst, boss, said, out, seen)
+    if not (On() and inst and boss and out) then return end
+    local list = List(inst)
+    if not list then return end
+    local font, size = GlassHand()
+    for _, e in ipairs(list) do
+        for _, name in ipairs(e.bossNames or {}) do
+            if name == boss and not (seen and seen[e]) then
+                if seen then seen[e] = true end
+                out[#out + 1] = { text = string.rep("!", e.level or 1) .. "  " .. e.title, c = "hand", at = "left", wrap = true }
+                if e.w and e.w ~= "" and not Same(e.w, said) then out[#out + 1] = { text = e.w, font = font, size = size, c = "hand", at = "left", wrap = true } end
+                if e.tip and e.tip ~= "" then out[#out + 1] = { text = e.tip, c = "soft", at = "left", wrap = true } end
+                break
+            end
+        end
+    end
+end
+
 -- Now: a danger that follows a boss's death, for a while after the kill --------------------------------
 
 local seenKill = {}   -- [boss, lower case] = GetTime() when its kill was first seen (false: already dead when this run was first looked at)
@@ -473,10 +498,11 @@ local function BookAt(inst, s)
         -- each other. The user, 2026-11-15, with the "now" test: "'!' ends up under the number 3". A bare number
         -- is on the spot itself: the "!" up and to the right of it.)
         local a = math.rad(kind == "number" and 43 or ((na or 38) + 180))
-        c = n and { n, x + math.cos(a) * 0.034, y - math.sin(a) * 0.051 } or false
+        c = n and { n, x + math.cos(a) * 0.034, y - math.sin(a) * 0.051, x, y } or false
         bookAt[s] = c
     end
-    if c then return c[1], c[2], c[3], c[4] end
+    -- (then where the mark itself is: the glow round it, below DrawMarks)
+    if c then return c[1], c[2], c[3], c[4], c[5] end
 end
 -- his line is written in ink on this floor; with a spot: that spot lies on the writing (returns its top left)
 local function Inked(inst, floor, e, s)
@@ -491,11 +517,66 @@ local function Inked(inst, floor, e, s)
     end
 end
 
--- also: other dangers at the same place, named under this one; hint: what a click does, said small
-local function ShowTag(e, owner, side, onMap, also, hint)
+-- A mark's tag in our glass tooltip (One log on; OneLog.lua's ns.GlassTip), the same glass as the bosses' and the
+-- book's rings (Dungeon.lua's ns.DungeonBossGlass). The user, 5 Dec, of mockups/tooltips/other-tips-1.jpg: "Go with
+-- that one for the slips on bosses and dangers marks, thats fine." His line in his hand, the hand's red, first; the
+-- typed title only where he wrote none (of a title under his line, earlier: "basically just repeating"); what to do
+-- soft, wrapped; who is meant faint. Every word the paper tag says. The mark's tag only: the note's slip beside it
+-- and the dungeon panel keep theirs (the panel has no hover boxes). w: his line, nil where the book says it already.
+local glassOwner   -- the mark whose glass is up
+local function GlassTag(e, owner, also, w)
+    local rows = {}
+    local font, size = GlassHand()
+    if w and w ~= "" then rows[#rows + 1] = { text = w, font = font, size = size, c = "hand", at = "left", wrap = true } end
+    if not (w and w ~= "") and e.title and e.title ~= "" then rows[#rows + 1] = { text = e.title, c = "head", at = "left", wrap = true } end
+    if e.tip and e.tip ~= "" then rows[#rows + 1] = { text = e.tip, c = "soft", at = "left", wrap = true, gap = #rows > 0 and 2 or nil } end
+    local foot = {}
+    if e.who then foot[#foot + 1] = e.who:sub(1, 1):upper() .. e.who:sub(2) .. "." end   -- (who is meant; never a count)
+    if also and #also > 0 then
+        local names = {}
+        for _, o in ipairs(also) do names[#names + 1] = o.title end
+        foot[#foot + 1] = "Here too: " .. table.concat(names, "; ") .. "."
+    end
+    -- (the author's own lines with the quill out or Shift held, as on the paper tag)
+    local author = ns.BOOK_AUTHOR and true or false
+    local shift = IsShiftKeyDown()
+    if author and ((ns.QuillOut and ns.QuillOut()) or shift) then
+        if e.check then foot[#foot + 1] = "To check: " .. e.check end
+        foot[#foot + 1] = e.pastWith and ("Behind you when " .. table.concat(e.pastWith, " and ") .. (#e.pastWith > 1 and " are" or " is") .. " dead." .. (e.fork and " At a fork: never marked next." or ""))
+                          or "No boss ends it: never struck."
+        if e.edited then foot[#foot + 1] = "Yours, not yet in the file." end
+        foot[#foot + 1] = "Ctrl or the quill out: drag moves this mark, the wheel sizes it. Right-click: rub out."
+    end
+    for i, f in ipairs(foot) do rows[#rows + 1] = { text = f, c = "faint", at = "left", wrap = true, gap = i == 1 and 3 or nil } end
+    if #rows == 0 then return false end
+    ns.ShiftRefresh(owner, owner:GetScript("OnEnter"))   -- (Shift: the author's lines; any line wraps whole)
+    local quill = ns.QuillOut and ns.QuillOut()
+    local done = ns.GlassTip(owner, { kind = "danger", rows = rows, shift = author and not shift and not quill, map = ns.DungeonZoneMapID and ns.DungeonZoneMapID() or nil,
+                                      scale = ns.GlassTipScale and ns.GlassTipScale(owner) or 1 })
+    if done then glassOwner = owner end
+    return done
+end
+
+-- also: other dangers at the same place, named under this one; hint: what a click does, said small; ruleC: the
+-- colour of the glass's top rule (the dungeon panel's red; nil: the note's gold, as shipped)
+local function ShowTag(e, owner, side, onMap, also, hint, ruleC)
     local t = Tag(not onMap)
     local other = tags[onMap and "glass" or "paper"]
     if other then other:Hide() end
+    if onMap and ns.OneLog and ns.OneLog() and ns.GlassTip then
+        local w = e.w
+        if w and (BookSays(owner.inst, e, owner.k) or Inked(owner.inst, owner.floor, e)) then w = nil end
+        local ok, done = pcall(GlassTag, e, owner, also, w)
+        if ok and done then
+            t:Hide()
+            return
+        end
+        if not ok and ns.Log then ns.Log("The danger's glass tooltip failed, using the paper tag:", tostring(done)) end
+    end
+    if not onMap and t.glassRule then
+        local rc = ruleC or G_GOLD
+        t.glassRule:SetColorTexture(rc[1], rc[2], rc[3], 0.95)
+    end
     t.head:Hide()   -- (the book's slip's own: ns.PaperNote)
     local y = -12
     local function Put(fs, text, gap)
@@ -556,7 +637,13 @@ local function ShowTag(e, owner, side, onMap, also, hint)
     end
     t:Show()
 end
-local function HideTag() for _, t in pairs(tags) do t:Hide() end end
+local function HideTag()
+    for _, t in pairs(tags) do t:Hide() end
+    if glassOwner then
+        if ns.GlassTipHide then ns.GlassTipHide(glassOwner) end
+        glassOwner = nil
+    end
+end
 
 -- The same slip of paper for the book's own ring on the dungeon map (Notebook.lua): his note in his hand, and
 -- one small line under it. So the two things one can point at side by side, a ring and a danger mark, answer
@@ -622,6 +709,25 @@ function ns.PaperNote(owner, words, foot, n, head)
     t:ClearAllPoints()
     t:SetPoint("BOTTOMLEFT", owner, "TOPRIGHT", 4, 4)
     t:Show()
+end
+-- the danger at the book's mark n (the rule above), as rows for our glass (Dungeon.lua's ns.DungeonBossGlass: the
+-- ring's tooltip, One log on): its title, what to do, the others there. It lights its other places on this floor
+-- while the mark is pointed at, as the slip does; ns.PaperNoteHide puts that out. seen[e]: said already.
+function ns.DangersNoteRows(n, out, seen)
+    local here = n and atNote[n]
+    local e = here and here[1]
+    if not (e and out) then return end
+    paperHover = true
+    if SetHovered then SetHovered(e) end
+    if seen and seen[e] then return end
+    if seen then seen[e] = true end
+    out[#out + 1] = { text = e.title, c = "head", at = "left", wrap = true }
+    if e.tip and e.tip ~= "" then out[#out + 1] = { text = e.tip, c = "soft", at = "left", wrap = true } end
+    if #here > 1 then
+        local names = {}
+        for i = 2, #here do names[#names + 1] = here[i].title end
+        out[#out + 1] = { text = "Here too: " .. table.concat(names, "; ") .. ".", c = "faint", at = "left", wrap = true }
+    end
 end
 function ns.PaperNoteHide()
     HideTag()
@@ -774,6 +880,15 @@ function ns.DangersLead(e)
     Refresh()
 end
 
+-- A soft warm glow round a danger's book mark (the X with its note's number) while the dungeon panel points at it:
+-- its row, or its link "its place on the map" (DungeonPanel.lua); one slow swell after that link's click. The
+-- user, 3 Dec: "this line has a hover and direction but doesnt light up the mark". Merely open is not enough: the
+-- "!" has that job. Textures on the marks' own frame (`layer`, ours: no level of the map's touched), a pool reused,
+-- drawn only when the danger pointed at, the floor or the marks change; the swell an AnimationGroup, nothing
+-- running when idle. A spot at a boss lights his skull instead (ns.DungeonBossLight); a spot with no book mark has
+-- its own ring, grown when pointed at. (e: the danger lit, of inst; ask: a swell asked for, { e, inst, at })
+local glow = { t = {}, p = {}, PX = 60 }
+
 local function DrawMarks(canvas, inst, floor, list)
     if not layer then
         layer = CreateFrame("Frame", nil, canvas)
@@ -860,7 +975,11 @@ local function DrawMarks(canvas, inst, floor, list)
                 -- spot. Hovering can show more '!' like the bfd cultists". So at a book mark the book's mark is
                 -- the one visual, wherever its number stands; `crowded` is no longer asked. Pointing at the mark
                 -- brings up the danger's OTHER places, as pointing at any danger does.)
-                if n and not real and not live then
+                -- (The dungeon panel on, DungeonPanel.lua: pointed at or open there, its "!" comes beside the
+                -- book's mark, on the side its number is not, as "now" does. The user, 2 Dec: "hover doesnt highlight
+                -- where it is, neither does picking, if the danger is connected with a bossmarker/bossnote ring".
+                -- With the panel off this is as shipped.)
+                if n and not real and not live and not (on and ns.DungeonPanelOn and ns.DungeonPanelOn()) then
                     -- (nothing drawn)
                 elseif on or live or not s.extra then
                     local c = { e = e, k = k, s = s, on = on, live = live }
@@ -952,7 +1071,87 @@ local function DrawMarks(canvas, inst, floor, list)
         ns.InkDrawList(host, marks)
     end
     layer:Show()
+    glow.Draw()
     return #kept
+end
+
+-- where a danger's book marks are on the floor shown, one each (two places at one mark: one glow)
+glow.At = function(e, inst)
+    local at, seen = {}, {}
+    if not (e and layer and layer:IsShown() and inst and inst == shownInst and type(shownFloor) == "number") then return at end
+    for _, s in ipairs(e.spots or {}) do
+        if s[1] == shownFloor and not s.boss then
+            local n, _, _, x, y = BookAt(inst, s)
+            if n and x and not seen[n] then
+                seen[n] = true
+                at[#at + 1] = { x, y }
+            end
+        end
+    end
+    return at
+end
+-- one glow from the pool: the 64 px soft blob (Media\World\WorldGlow.tga, as the panel's own pool of light), added,
+-- in a warm red-amber between the panel's red and the book's ink; the swell's own copy grows a little and fades
+glow.Tex = function(pool, i, swell)
+    local t = pool[i]
+    if not t then
+        t = layer:CreateTexture(nil, "BACKGROUND")
+        t:SetTexture((ns.MEDIA or "") .. "World\\WorldGlow")
+        t:SetBlendMode("ADD")
+        t:SetSize(glow.PX, glow.PX)
+        t:SetVertexColor(1, 0.5, 0.24)
+        if swell and t.CreateAnimationGroup then
+            local g = t:CreateAnimationGroup()
+            local up = g:CreateAnimation("Alpha")
+            if up.SetFromAlpha then up:SetFromAlpha(0) up:SetToAlpha(0.7) end
+            up:SetDuration(0.6)
+            up:SetOrder(1)
+            if up.SetSmoothing then up:SetSmoothing("OUT") end
+            local down = g:CreateAnimation("Alpha")
+            if down.SetFromAlpha then down:SetFromAlpha(0.7) down:SetToAlpha(0) end
+            down:SetDuration(0.9)
+            down:SetOrder(2)
+            if down.SetSmoothing then down:SetSmoothing("IN") end
+            local grow = g:CreateAnimation("Scale")
+            if grow.SetScaleTo then grow:SetScaleFrom(1, 1) grow:SetScaleTo(1.4, 1.4) else grow:SetScale(1.4, 1.4) end
+            grow:SetDuration(1.5)
+            grow:SetOrder(1)
+            if grow.SetSmoothing then grow:SetSmoothing("OUT") end
+            g:SetScript("OnFinished", function() t:Hide() end)
+            t.swell = g
+            t:SetAlpha(0)
+        else
+            t:SetAlpha(0.42)
+        end
+        pool[i] = t
+    end
+    return t
+end
+glow.Draw = function()
+    if not layer then return end
+    local at = glow.At(glow.e, glow.inst)
+    for i, p in ipairs(at) do
+        local t = glow.Tex(glow.t, i)
+        t:ClearAllPoints()
+        t:SetPoint("CENTER", layer, "TOPLEFT", p[1] * 1002, -p[2] * 668)
+        t:Show()
+    end
+    for i = #at + 1, #glow.t do glow.t[i]:Hide() end
+    -- (the swell: once, on the page the link turned to, when its marks are there; asked for only a moment ago)
+    local ask = glow.ask
+    if ask and (GetTime() - ask.at) > 3 then glow.ask, ask = nil, nil end
+    if not ask then return end
+    at = glow.At(ask.e, ask.inst)
+    if #at == 0 then return end
+    glow.ask = nil
+    for i, p in ipairs(at) do
+        local t = glow.Tex(glow.p, i, true)
+        t:ClearAllPoints()
+        t:SetPoint("CENTER", layer, "TOPLEFT", p[1] * 1002, -p[2] * 668)
+        t:Show()
+        if t.swell then t.swell:Stop() t.swell:Play() end
+    end
+    for i = #at + 1, #glow.p do if glow.p[i].swell then glow.p[i].swell:Stop() end glow.p[i]:Hide() end
 end
 
 -- The author's edits -----------------------------------------------------------------------------------
@@ -1032,20 +1231,32 @@ end
 
 -- the note's menu: on a row, as the book's author, that danger's words first
 local SetNoteScale  -- (below, with where the note is)
-local function NoteMenu(e)
+-- (into: a list to add the author's own lines to, nothing shown: the dungeon panel's menus, DungeonPanel.lua.
+-- of: the dungeon that panel shows. It is not always this note's: outside every dungeon the panel is of the one
+-- you were last in, the note of the one whose map was last up, and an edit made from the panel was filed under
+-- the note's dungeon, where no list reads it. The code critic's find, 2 Dec, before anyone had played it)
+local function NoteMenu(e, into, of)
     if not ns.QuillMenu then return end
-    local c, inst = Cfg(), noteInst
+    local c, inst = Cfg(), of or noteInst
     local items = {}
+    -- (the author's lines, plain lower case, each "dev: " in fainter ink, as the dungeon panel's head menu has them:
+    -- one home for the words, the old note's menu and the panel's read the same. The user, 3 Dec, of the panel's
+    -- menus: "Add dev: where its dev. Rewrite, add or remove as you like")
+    local faint = { 0.46, 0.44, 0.40 }
+    local function Dev(words, fn, sub)
+        items[#items + 1] = { "dev: " .. words, fn, sub = sub, color = faint }
+    end
     if e and inst and ns.BOOK_AUTHOR then
-        items[#items + 1] = { "Edit its title", function() AskWords(inst, e, "title", "Its title", "A few words, as on the note.", 60) end }
-        items[#items + 1] = { "Edit what to do", function() AskWords(inst, e, "tip", e.title, "What to do about it, plainly.", 400) end }
-        items[#items + 1] = { "Edit his words", function() AskWords(inst, e, "w", e.title, "The Wanderer's own line, in his hand on the slip. Empty: none.", 120) end }
+        Dev("edit its title", function() AskWords(inst, e, "title", "Its title", "A few words, as on the note.", 60) end)
+        Dev("edit what to do", function() AskWords(inst, e, "tip", e.title, "What to do about it, plainly.", 400) end)
+        Dev("edit the hand's line", function() AskWords(inst, e, "w", e.title, "The Wanderer's own line, in his hand on the slip. Empty: none.", 120) end)
+        Dev("edit what's to check", function() AskWords(inst, e, "check", e.title, "A question still open about it, for you alone: never in a release. Empty: none.", 200) end)
         local rate = {}
         for n = 1, 3 do
             rate[n] = { string.rep("!", n), function() SetEdit(inst, e, "level", n) end, on = e.level == n }
         end
-        items[#items + 1] = { "Its rating", function() end, sub = rate }
-        local ends = { { "No boss ends it", function() SetEdit(inst, e, "before", false) end, on = not e.pastWith } }
+        Dev("its rating", function() end, rate)
+        local ends = { { "no boss ends it", function() SetEdit(inst, e, "before", false) end, on = not e.pastWith } }
         for _, boss in ipairs(BossOrder(inst)) do
             local has = false
             for _, b in ipairs(e.pastWith or {}) do if b == boss then has = true end end
@@ -1057,37 +1268,41 @@ local function NoteMenu(e)
                 SetEdit(inst, e, "before", #list > 0 and list or false)
             end, on = has }
         end
-        items[#items + 1] = { "Behind you when dead", function() end, sub = ends }
-        items[#items + 1] = { e.fork and "At a fork: mark it next again" or "At a fork: never mark it next", function() SetEdit(inst, e, "fork", not e.fork) end }
-        items[#items + 1] = { "Edit what's to check", function() AskWords(inst, e, "check", e.title, "A question still open about it, for you alone: never in a release. Empty: none.", 200) end }
-        if shownInst == inst and shownFloor then
-            items[#items + 1] = { "A mark on this floor", function()
+        Dev("behind you when dead", function() end, ends)
+        Dev(e.fork and "at a fork, mark it next again" or "at a fork, never mark it next", function() SetEdit(inst, e, "fork", not e.fork) end)
+        if shownInst == inst and type(shownFloor) == "number" then   -- (not on the cave outside the door: the file's places are numbered floors)
+            Dev("a mark on this floor", function()
                 local spots = CopySpots(e)
                 spots[#spots + 1] = { shownFloor, 0.5, 0.5 }   -- (in the middle: drag it to its place)
                 SetSpots(inst, e, spots)
-            end }
+            end)
         end
         -- (marks moved, sized, added or rubbed out by hand: back to where the file has them, the words untouched)
         local mine = EditsOf(inst) and EditsOf(inst)[e.key]
         if mine and mine.spots and not e.new then
-            items[#items + 1] = { "Its marks as written again", function() SetEdit(inst, e, "spots", nil) end }
+            Dev("its marks as written again", function() SetEdit(inst, e, "spots", nil) end)
         end
         if e.edited and not e.new then
-            items[#items + 1] = { "Back to the written one", function()
+            Dev("back to the written one", function()
                 local t = EditsOf(inst)
                 if t then t[e.key] = nil end
                 Changed(inst)
-            end }
+            end)
         end
-        items[#items + 1] = { "Take it off the list", function()
+        Dev("take it off the list", function()
             local t = EditsOf(inst, true)
             if e.new then t[e.key] = nil else t[e.key] = t[e.key] or {} t[e.key].gone = true end
             if picked == e.key then picked = nil end
             Changed(inst)
-        end }
+        end)
     end
-    if inst and ns.BOOK_AUTHOR then
-        items[#items + 1] = { "Add a danger", function() AddDanger(inst) end }
+    -- (not in a danger's own menu in the dungeon panel: its head's menu has it, the same AddDanger(inst))
+    if inst and ns.BOOK_AUTHOR and not (into and e) then
+        Dev("add a danger", function() AddDanger(inst) end)
+    end
+    if into then
+        for _, it in ipairs(items) do into[#into + 1] = it end
+        return
     end
     if inst then items[#items + 1] = { "This dungeon's map", function() OpenMap(inst) end } end
     items[#items + 1] = { c.dangersLocked and "Unlock note" or "Lock note in place", function()
@@ -1293,8 +1508,9 @@ end
 
 -- the danger that leads: the one the user chose; else the run's: one that is "now", the one in front of the next
 -- boss alive, the worst not yet behind you. A chosen one that falls behind you is let go (the run picks again).
-local function Lead(inst, list)
-    if picked then
+-- run: the run's alone, whatever was chosen (the dungeon panel, whose order a click never moves)
+local function Lead(inst, list, run)
+    if picked and not run then
         local found
         for _, e in ipairs(list) do if e.key == picked then found = e end end
         if found and (pickedPast or Live(inst, found) or not Past(inst, found)) then return found end
@@ -1620,13 +1836,21 @@ local function Update()
     end
     local canvas, key = nil, nil
     if ns.DungeonInkSurface then canvas, key = ns.DungeonInkSurface() end
-    local inst, floor = (key or ""):match("^d(%d+):(%d+)$")
-    inst, floor = tonumber(inst), tonumber(floor)
+    -- (a floor's index is a number, or "out", "out2" for the caves outside a dungeon's door: Dungeon.lua's
+    -- OpenMapFloors. Only a number was read here, so on the Deadmines' first map, which is the cave outside, this
+    -- took it that no dungeon map was up: no "!" by the Bosses count, and with the note put away nothing at all.
+    -- The user, 1 Dec, with a shot of that map: "Closing dangers panel, it doesnt return to the bosses list as a
+    -- slip, its just gone." No danger has a place out there, so no mark is drawn; the "!" and the note are the dungeon's)
+    local inst, floor = (key or ""):match("^d(%d+):(.+)$")
+    inst, floor = tonumber(inst), tonumber(floor) or floor
     local overlay = ns.dungeonOverlay
     local mapList = inst and canvas and overlay and overlay:IsVisible() and List(inst) or nil
     if mapList then c.dangersInst = inst end
     -- (the note: the map's dungeon while a dungeon map is up; else the one you're in; else the last one shown)
     local open = c.dangersOpen ~= false
+    -- (never held in by what else is on screen: for one day, 1 Dec, the note stayed in beside the log's page on a
+    -- dungeon, and so was "gone in dungeonmapview, returned when i clicked out". The user, 2 Dec: "it needs to be
+    -- able to stay on its own". Out is out and put away is put away, the player's hand alone)
     local about = mapList and inst or (open and (Here() or c.dangersInst)) or nil
     local list = about and List(about) or nil
     if not mapList and not (open and list) then
@@ -1639,6 +1863,11 @@ local function Update()
     if list then for _, e in ipairs(list) do if Live(about, e) then live = live .. e.n .. "," end end end
     if list then for _, e in ipairs(list) do if Past(about, e) then live = live .. "p" .. e.n .. "," elseif Next(about, e) then live = live .. "n" .. e.n .. "," end end end
     local slip = ns.dungeonBossList
+    -- (the dungeon panel up, DungeonPanel.lua: the "!" stands aside as the Bosses count does, by the same test
+    -- (Dungeon.lua's UpdateList, panelUp); the panel's show and hide refresh this. The user, 7 Dec: "it only needs
+    -- to show while the dangers panel isnt shown on screen, right? Same with the bosses slip. Atm only the bosses
+    -- slip hides")
+    local panelUp = ns.DungeonPanelOn and ns.DungeonPanelOn() and ns.DungeonPanelShown and ns.DungeonPanelShown() and true or false
     -- (the pointer on the note: looked at here, so the note folds again a moment after it leaves)
     if not (card and card.moving) then
         over = card and card:IsShown() and card.IsMouseOver and card:IsMouseOver() and true or false
@@ -1646,7 +1875,7 @@ local function Update()
     local s = table.concat({ tostring(key), tostring(about), tostring(open), tostring(c.dangersFolded), tostring(hovered and hovered.n), tostring(picked), live,
                              tostring(over), tostring(details), tostring(c.dangersScale), tostring(c.dangersPlainHand),
                              tostring(canvas), mapList and string.format("%.0f", overlay:GetRight() or 0) or "-", tostring(list),
-                             tostring(slip and slip:IsShown()), tostring(c.dangersAt and c.dangersAt[1]), tostring(mapList and InHand()), tostring(mapList and ns.BOOK_AUTHOR and IsControlKeyDown()) }, ":")
+                             tostring(slip and slip:IsShown()), tostring(c.dangersAt and c.dangersAt[1]), tostring(mapList and InHand()), tostring(mapList and ns.BOOK_AUTHOR and IsControlKeyDown()), tostring(panelUp) }, ":")
     if s == sig then return end
     sig = s
     if mapList then
@@ -1668,12 +1897,14 @@ local function Update()
             t:SetPoint("TOPLEFT", overlay, "TOPLEFT", 6, -18)
         end
         t.mark:SetAlpha(open and 0.6 or 1)   -- (the note's out: the tab has less to say)
-        t:Show()
+        t:SetShown(not panelUp)
     else
         if layer then layer:Hide() end
         if tab then tab:Hide() end
     end
-    if open and list then
+    -- (the dungeon panel on, DungeonPanel.lua, a bench switch: the list is in that panel and this note stays in.
+    -- New replaces old; the marks on the map and the "!" are as they were)
+    if open and list and not (ns.DungeonPanelOn and ns.DungeonPanelOn()) then
         if not card then CreateCard() end
         local name = ns.DungeonEntranceInfo and ns.DungeonEntranceInfo(about)
         FillCard(about, list, name and name[1])
@@ -1688,6 +1919,58 @@ Refresh = function()
     local ok, err = pcall(Update)
     if not ok and ns.Log then ns.Log("Dangers:", tostring(err)) end
 end
+
+-- The note's own rules, lent to the dungeon panel (DungeonPanel.lua, 2 Dec: the note and the Bosses as one
+-- panel, a bench switch). It reads the list, what is "now", behind you and next, and which danger leads from
+-- HERE, so there is never a second copy of a rule; a pick made there is this note's pick, and the marks on the map
+-- follow it. Fields of one table: no new local in this file.
+ns.DangersParts = {
+    List = List, Live = Live, Past = Past, Next = Next, Here = Here, BossSpot = BossSpot, SIZES = SIZES,
+    Lead = function(inst, list, run) return Lead(inst, list, run) end,
+    State = function() return picked, details end,
+    -- (a click on a danger's line in the panel: its words open under it, or shut when they are open; one open at a
+    -- time. It is this note's pick, so its marks on the map light as before; the panel's order is the run's
+    -- (Lead's `run`), and the map's page never turns. The user, 2 Dec: "it also switches your map page to where
+    -- that danger is, needed or messy?" The note's own click is its own, on the note's rows above, as shipped.)
+    Open = function(inst, e)
+        if picked == e.key and details then
+            picked, pickedPast, details = nil, nil, nil
+        else
+            picked, pickedPast, details = e.key, Past(inst, e), true
+        end
+        HideTag()
+        Refresh()
+    end,
+    Follow = function() picked, pickedPast, details = nil, nil, nil Refresh() end,
+    CloseDetails = function() details = nil Refresh() end,
+    Hover = function(e) SetHovered(e) end,
+    -- (the panel's row or link pointed at: a glow round its book marks, nil: none; Swell: the link's click, one slow
+    -- swell where its marks are, on this page or the one it turns to; Glowing: how many glows are up, swells playing)
+    Glow = function(e, inst)
+        -- (compared as it is kept: with nothing pointed at the dungeon is not kept, so the old test against the
+        -- dungeon passed in never held and the glows were drawn again at every look of the panel, ten a second.
+        -- Found by the helper of the release review's mends, 8 Dec)
+        inst = e and inst or nil
+        if glow.e == e and glow.inst == inst then return end
+        glow.e, glow.inst = e, inst
+        glow.Draw()
+    end,
+    Swell = function(e, inst)
+        if not e then return end
+        glow.ask = { e = e, inst = inst, at = GetTime() }
+        glow.Draw()
+    end,
+    Glowing = function()
+        local n, m = 0, 0
+        for _, t in ipairs(glow.t) do if t:IsShown() then n = n + 1 end end
+        for _, t in ipairs(glow.p) do if t:IsShown() then m = m + 1 end end
+        return n, m
+    end,
+    Shown = function() return shownInst, shownFloor end,
+    SetScale = function(v) SetNoteScale(v) end,
+    OpenMap = OpenMap, Tag = ShowTag, HideTag = HideTag, Menu = NoteMenu, HandFont = HandFont,
+    Refresh = function() Refresh() end,
+}
 
 function ns.SetupDangers()
     -- (its own frame, not the map's: the note stays up, and "now" starts at the kill, with the map shut)
@@ -1706,7 +1989,18 @@ function ns.SetupDangers()
     function ns.DangersInfo()
         local n = 0
         for _, b in ipairs(buttons) do if b:IsShown() then n = n + 1 end end
-        return string.format("%d danger marks up, note %s", n, card and card:IsShown() and "open" or "shut")
+        -- (and where the note and its "!" are, and what is kept: a record for a fault of place, read by
+        -- tools\read_check.py. 1 Dec: three faults of the note were told with no record of any of this)
+        local c = Cfg() or {}
+        local function At(f)
+            if not (f and f:IsShown()) then return "not shown" end
+            return string.format("at %.0f, %.0f%s", f:GetLeft() or -1, f:GetTop() or -1, f:IsVisible() and "" or " (under a hidden parent)")
+        end
+        return string.format("%d danger marks up, note %s; the note %s, the \"!\" %s; put away: %s, dragged to: %s; map up: %s floor %s, the note is of: %s",
+            n, card and card:IsShown() and "open" or "shut", At(card), At(tab), tostring(c.dangersOpen == false),
+            c.dangersAt and string.format("%.0f, %.0f", c.dangersAt[1], c.dangersAt[2]) or "nowhere",
+            tostring(shownInst), tostring(shownFloor), tostring(noteInst))
+            .. (ns.DungeonPanelInfo and ("; " .. ns.DungeonPanelInfo()) or "")   -- (the dungeon panel, where it is)
     end
 end
 

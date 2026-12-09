@@ -43,6 +43,7 @@ local EXCLUDE = { addonScale = true,  -- (Waymark size: follows your screen, not
                   optionsWindow = true,  -- (the settings window's own state: folds, last page)
                   beforeCleared = true, questieBoth = true,
                   myPresets = true,  -- (your presets: names of setups, kept with the setups)  -- (SetupSetups: the old "Before ..." setups cleared, once)
+                  doneLines = true,  -- (the lines you wrote for finished quests, the account's: DoneLine.lua, One log)
                   zoneShapes = true,  -- (dev: ZoneArt.lua's measurements)
                   cutEdits = true, cutEditsBeforeRestore = true, cutRestored = true }  -- (dev: CutEdit.lua)
 -- inside a group: also yours, kept when a setup is loaded (quests you hid, folds)
@@ -52,7 +53,13 @@ local KEEP_IN = { questie = { hidden = true, source = true }, tracker = { folded
                   -- loaded; else the log alone went back to its first place and the map was fitted anew. The code
                   -- critic, 2026-11-22)
                   worldLog = { alonePos = true, aloneH = true, mapH = true, mapFit = true, shut = true, logAt = true,
-                               stickCheck = true } }
+                               stickCheck = true },
+                  -- (One log's joined pair, the panel and the tracker: how they are joined and how tall, OneLog.lua.
+                  -- The bench's own switch too: a loaded setup never switches it back)
+                  onelog = { dock = true, dockLeft = true, show = true, on = true, leadShape = true, searchLook = true },
+                  -- (the dungeon panel's own place, DungeonPanel.lua; the bench's switch too)
+                  dungeonPanel = { at = true, join = true, sized = true, openMax = true, behind = true, further = true,
+                                   last = true, on = true } }
 
 local function Copy(v)
     if type(v) ~= "table" then return v end
@@ -61,10 +68,25 @@ local function Copy(v)
     return t
 end
 
+-- What a setup and a character's settings hold: only settings, the defaults' own groups and the few below. Until
+-- 2026-11-30 they held everything not in EXCLUDE, so any record a file forgot to list there was swapped for the
+-- character's old copy at each login (the boats, 16 Nov; the dungeon doors, 25 Nov). A record added now is the
+-- account's by itself. Settings kept outside DEFAULTS: (the objectives' look and which Questie look waited,
+-- BattlefieldInfo.lua; the border and header per place, PlaceLooks.lua; the preset you are on; the map buttons you
+-- moved, MapControls.lua)
+-- (Not the Lab's table: its switches, the author's keep-or-scrap verdicts and its traces are the account's, as a
+-- bench switch set on one character holds on the next. The code critic, 30 Nov.)
+local SETTING_EXTRA = { objectiveLook = true, objectivePins = true, questieLookWas = true, placeLooks = true,
+                        presetBase = true, buttonPos = true }
+local function IsSetting(k)
+    return not EXCLUDE[k] and (ns.DEFAULTS[k] ~= nil or SETTING_EXTRA[k] == true)
+end
+local ClearSizesIn   -- (below, by the shipped sizes)
+
 local function Snapshot()
     local s = {}
     for k, v in pairs(ns.db) do
-        if not EXCLUDE[k] then s[k] = Copy(v) end
+        if IsSetting(k) then s[k] = Copy(v) end
     end
     for g, keys in pairs(KEEP_IN) do
         for k in pairs(keys) do
@@ -88,6 +110,9 @@ function ns.ApplyAll()
         { "tracker" }, { "questlog", "shown" }, { "townView", "enabled" }, { "townView", "types" }, { "cityView", "types" },
         { "collapse" }, { "clickThrough" }, { "dock" }, { "browse" }, { "ink" }, { "pins" }, { "gather", "types" },
         { "relief" }, { "pencil" }, { "mapHour", "on" }, { "told" }, { "frames" }, { "clock" },
+        -- (the map's night: laid again at once with the loaded switches; without this it followed by its own tick,
+        -- up to a second later)
+        { "night", "on" },
     }) do
         pcall(ns.OnSettingChanged, ch[1], ch[2])
     end
@@ -113,11 +138,12 @@ local function Apply(s)
             end
         end
     end
+    -- (settings only, both ways: a record in an old snapshot is not put back, and the account's records stay)
     for k in pairs(ns.db) do
-        if not EXCLUDE[k] then ns.db[k] = nil end
+        if IsSetting(k) then ns.db[k] = nil end
     end
     for k, v in pairs(s) do
-        if not EXCLUDE[k] then ns.db[k] = Copy(v) end
+        if IsSetting(k) then ns.db[k] = Copy(v) end
     end
     for g, t in pairs(kept) do
         ns.db[g] = ns.db[g] or {}
@@ -129,6 +155,8 @@ local function Apply(s)
     -- settings are applied over the account's at every load (SetupSetups). The code critic, 2026-11-22)
     -- (asked of what was loaded, s: the kept place and size above already made a worldLog table)
     if type(s.worldLog) ~= "table" and ns.WorldLogFromBefore then ns.WorldLogFromBefore(ns.db) end
+    -- (and one saved before the quest marks left the Lab, 2026-12-07: what it showed is kept, BattlefieldInfo.lua)
+    if ns.QuestMarksFromBefore then ns.QuestMarksFromBefore(ns.db) end
     ns.CopyDefaults(ns.db, ns.DEFAULTS)
     ns.keepSizeOff = true  -- (its scale and its sizes as saved: ns.SetScale)
     pcall(ns.ApplyAll)
@@ -240,15 +268,19 @@ local ROWS = {
     { "Turn-ins", "turnins.shown", nil,                      T, T, F, T, T, T, T },
     { "Objective spots", "spots.shown", nil,                 F, F, F, F, F, F, F },
     { "A colour per quest", "spots.color", nil,              F, F, F, F, F, F, F },
-    { "Objective dots", "ground.shown", nil,                   F, F, F, F, F, F, F },
+    -- (the quest marks: on in every preset but Purist, as players set them (KEEP_QUEST); out of the Lab 2026-12-07)
+    { "Quest marks", "ground.shown", nil,                    T, T, F, T, T, T, T },
+    { "Drawn as", "ground.marks", { [true] = "ticks, dots and hatching", [false] = "dots only" }, T, T, T, T, T, T, T },
     { "Its look", "ground.look", GROUND,                 "dots", "dots", "dots", "dots", "dots", "dots", "dots" },
-    { "Its colours", "ground.colorBy", GROUND_BY,        "type", "type", "type", "type", "type", "type", "type" },
+    { "Its colours", "ground.colorBy", GROUND_BY,        "quest", "quest", "quest", "quest", "quest", "quest", "quest" },
     { "Arrows to lone spots and turn-ins", "ground.arrows", nil, F, F, F, F, F, F, F },
     { "Objective markers (the game's)", "objectives.shown", nil, F, F, F, F, F, F, F },
     { "Quest areas (the game's)", "areas.shown", nil,        F, F, F, F, F, F, F },
     { "Learned quest givers", "learned.shown", nil,          T, T, F, T, T, T, T },
-    { "As told", "told.on", nil,                             T, T, F, T, T, T, F },
-    { "Quest tracker", "tracker.shown", nil,                 F, T, F, F, F, F, T },
+    -- (the tracker shown on its own, joined with the quest panel, in Simple, Creator's and Questing; Questing's As told
+    -- on for it. One log leaves the Lab, the user 7 Dec: "I agree")
+    { "As told", "told.on", nil,                             T, T, F, T, T, T, T },
+    { "Quest tracker", "tracker.shown", nil,                 T, T, F, F, F, F, T },
     -- (its three states in words: "hidden: on to always" could not be read, the user 2026-11-15)
     { "The game's quest tracker", "tracker.hideGameTracker",
       { [true] = "hidden while Waymark's shows", [false] = "shown", always = "always hidden" }, T, T, T, T, T, "always", T },
@@ -397,16 +429,19 @@ for _, p in ipairs({ "questie.shown", "questie.color", "questie.alpha", "questie
                      "learned.shown", "spots.shown", "spots.color", "spots.alpha", "spots.scale", "spots.spacing",
                      "spots.maxPer", "spots.questieIcons", "objectives.shown", "objectives.alpha", "objectives.scale",
                      "areas.shown", "areas.alpha", "ground.shown", "ground.alpha", "ground.look", "ground.color",
-                     "ground.colorBy", "ground.all", "ground.drops", "ground.arrows", "ground.hush", "ground.quiet" }) do
+                     "ground.colorBy", "ground.all", "ground.drops", "ground.arrows", "ground.hush", "ground.quiet",
+                     "ground.marks", "ground.ways" }) do
     KEEP_QUEST[p] = true
 end
 local PURIST_OFF = { ["questie.shown"] = true, ["turnins.shown"] = true, ["learned.shown"] = true, ["spots.shown"] = true,
                      ["ground.shown"] = true, ["objectives.shown"] = true, ["areas.shown"] = true }
 -- By the words (2026-11-15) has no objectives on the map either: the giver's words are its quest help.
--- Its givers stay yours. (Questing switches objectives on, in the look you picked: SetRows.)
+-- Its givers stay yours. (Questing switches objectives on, in the look you picked: SetRows.) The quest marks, As
+-- told's on the map since 2026-12-07, are yours there too (ground.shown: on in every preset but Purist).
 local QUEST_OFF = { purist = PURIST_OFF,
-                    words = { ["spots.shown"] = true, ["ground.shown"] = true, ["objectives.shown"] = true,
+                    words = { ["spots.shown"] = true, ["objectives.shown"] = true,
                               ["areas.shown"] = true } }
+
 local function KeptQuest(p, id) return KEEP_QUEST[p] and not (QUEST_OFF[id] and QUEST_OFF[id][p]) end
 local function Yours(k, p) return POS[k] or MINE[p] or KeptQuest(p) end
 -- the paths the rows set (counted as rows, not again as "every other setting")
@@ -921,7 +956,10 @@ function ns.ParseExport(text)
     -- only the settings groups this version knows
     local groups = 0
     for k in pairs(s) do
-        if EXCLUDE[k] or ns.DEFAULTS[k] == nil then s[k] = nil else groups = groups + 1 end
+        -- (what a setup holds, as Snapshot; not where the sharer moved their buttons, the preset they were on, or
+        -- their Questie memory: those are about their own screen and addons)
+        if not IsSetting(k) or k == "buttonPos" or k == "presetBase" or k == "questieLookWas" then s[k] = nil
+        else groups = groups + 1 end
     end
     if groups == 0 then return nil, "There are no settings in it." end
     info.groups = groups
@@ -932,6 +970,11 @@ end
 function ns.ImportString(text, saveAs, use)
     local s, err = ns.ParseExport(text)
     if not s then return false, err end
+    pcall(ClearSizesIn, s)   -- (a string from 1.3.3 or before carries the shipped sizes)
+    -- (where your buttons sit and your Questie memory stay yours: ParseExport left the sharer's out, so they come from
+    -- you, or Apply would clear them. The docked set's buttons too. The code critic, 30 Nov)
+    s.buttonPos, s.questieLookWas = Copy(ns.db.buttonPos), ns.db.questieLookWas
+    if type(s.dock) == "table" then s.dock.buttonPos = type(ns.db.dock) == "table" and Copy(ns.db.dock.buttonPos) or nil end
     saveAs = saveAs and strtrim(saveAs) or ""
     if saveAs ~= "" then
         ns.db.setups[saveAs] = s
@@ -948,8 +991,30 @@ end
 -- character logs out (and on /reload), so another character can copy them exactly.
 -- WaymarkCharDB.loaded: the setup this character loaded last (for "(loaded)").
 
+-- The realm, as this character's settings and records are kept by it (Boats.lua, Lab\RoadRecord.lua ask it too).
+-- Never empty: on Forever GetRealmName() has said "" since 21 Nov 2026, and each character's settings split in two,
+-- the old entry never read again. In turn: the game's name; the one this character last had (WaymarkCharDB.realm, kept
+-- per character, so it holds when the name goes missing again); the normalized name; the server number in the
+-- player's GUID ("realm 6855"). Settled once a session, so login and logout use the same key.
+local myRealm
+function ns.MyRealm()
+    if myRealm then return myRealm end
+    local c = ns.CharSetup()
+    local r = GetRealmName and GetRealmName() or ""
+    if r == "" and type(c.realm) == "string" then r = c.realm end
+    if r == "" and GetNormalizedRealmName then r = GetNormalizedRealmName() or "" end
+    if r == "" and UnitGUID then
+        local server = (UnitGUID("player") or ""):match("^Player%-(%d+)%-")
+        if server then r = "realm " .. server end
+    end
+    if r == "" then return "?" end   -- (not kept: asked again later)
+    ns.realmWas = c.realm   -- (FindMine: where this character's settings were kept until now)
+    myRealm, c.realm = r, r
+    return r
+end
+
 local function Me()
-    return (UnitName("player") or "?") .. " - " .. (GetRealmName() or "?")
+    return (UnitName("player") or "?") .. " - " .. ns.MyRealm()
 end
 
 function ns.CharSetup()
@@ -1030,8 +1095,167 @@ local function MergeRecords()
     db.recordsMerged = 1
 end
 
+-- Once, in a release: the remembered map sizes that earlier releases shipped as defaults (the author's own drags, in
+-- Defaults.lua from 1.1.0 to 1.3.3). Filled in at every load, they made a map open at a size the player never chose,
+-- and "back to automatic" on such a map lasted until the next reload. Taken out where they equal a shipped size
+-- exactly; a size the player dragged themselves stays (so does a shipped one the interface scale has since moved).
+-- Not in the dev copy: there these are the author's own drags. (tools\release_defaults.lua no longer ships any.)
+local SHIPPED_SIZES = {
+    -- 1.1.0
+    { 947, 358.94952392578131, 246.8382873535156 }, { 1414, 176.6415710449219, 268.65725708007813 },
+    { 1429, 352.64010620117188, 272.40335083007813 }, { 1430, 284.50497436523438, 336.33551025390631 },
+    { 1431, 754.61260986328125, 523.27587890625 }, { 1433, 433.74075317382813, 295.4686279296875 },
+    { 1436, 261.23068237304688, 361.76480102539063 }, { 1437, 471.55599975585938, 314.53463745117188 },
+    { 1438, 630.5137939453125, 414.35125732421881 }, { 1439, 281.05307006835938, 398.6787109375 },
+    -- 1.2.0, 1.2.1
+    { 947, 448.06924438476563, 282.29629516601563 }, { 1413, 371.49468994140631, 403.89202880859381 },
+    { 1414, 533.56378173828125, 238.12901306152341 }, { 1421, 360, 395.32940673828131 }, { 1424, 360, 270 },
+    { 1426, 444.41500854492188, 350.45941162109381 }, { 1430, 360, 336.33551025390631 },
+    { 1431, 401.54885864257813, 296.13348388671881 }, { 1436, 289.8238525390625, 379.4627685546875 },
+    { 1439, 360, 398.67871093749989 }, { 1450, 360, 270 }, { 1453, 365.8594970703125, 270 },
+    -- 1.2.2 to 1.3.3
+    { 1414, 811.07830810546875, 598.92401123046875 }, { 1415, 828.411376953125, 615.5906982421875 },
+    { 2521, 509.16049194335938, 287.31820678710938 },
+    -- Era 1.0.0's own (its others are 1.1.0's)
+    { 1429, 308.14364624023438, 202.09852600097659 },
+}
+-- (also for an imported string, ImportString: one exported from 1.3.3 carries them)
+ClearSizesIn = function(s)
+    if ns.LabCfg then return end
+    local sizes = type(s) == "table" and type(s.mapFrame) == "table" and s.mapFrame.zoneSizes
+    if type(sizes) ~= "table" then return end
+    for _, z in ipairs(SHIPPED_SIZES) do
+        local t = sizes[z[1]]
+        -- (within a thousandth: the game writes its numbers back a digit shorter than the shipped file)
+        if type(t) == "table" and type(t[1]) == "number" and type(t[2]) == "number"
+            and math.abs(t[1] - z[2]) < 0.001 and math.abs(t[2] - z[3]) < 0.001 then
+            sizes[z[1]] = nil
+        end
+    end
+end
+local function ClearShippedSizes()
+    local db = ns.db
+    if db.shippedSizesCleared or ns.LabCfg then return end
+    local Clear = ClearSizesIn
+    Clear(db)
+    for _, ch in pairs(db.characters or {}) do
+        if type(ch) == "table" then Clear(ch.settings) end
+    end
+    for _, s in pairs(db.setups or {}) do Clear(s) end
+    db.shippedSizesCleared = 1
+end
+
+-- Once: the records in the kept characters' settings and setups (everything Snapshot took before 2026-11-30 that is
+-- not a setting) taken out; Apply no longer reads them, and the account's own copy is the live one. In the dev copy
+-- what is taken out is kept aside in db.snapshotLeftovers, never read, until the author says it can go.
+local function TrimSnapshots()
+    local db = ns.db
+    if db.snapshotsTrimmed then return end
+    local aside = ns.LabCfg and {}
+    local function Trim(s, where)
+        if type(s) ~= "table" then return end
+        for k, v in pairs(s) do
+            if not IsSetting(k) then
+                if aside then
+                    aside[where] = aside[where] or {}
+                    aside[where][k] = v
+                end
+                s[k] = nil
+            end
+        end
+    end
+    for name, ch in pairs(db.characters or {}) do
+        if type(ch) == "table" then Trim(ch.settings, "character " .. tostring(name)) end
+    end
+    for name, s in pairs(db.setups or {}) do Trim(s, "setup " .. tostring(name)) end
+    if aside and next(aside) then db.snapshotLeftovers = aside end
+    db.snapshotsTrimmed = 1
+end
+
+-- This character's settings kept under another key come to its key now: an entry saved with its GUID (since
+-- 30 Nov 2026, exact); else under the realm it had before or the empty realm of 21 to 30 Nov ("Name - "); else, on a
+-- realm the game gives no name and with nothing found, the newest "Name - <any realm>" of its class (an alt not
+-- played since 21 Nov: its old realm's name cannot be built). Where both hold settings, the newer is used and the
+-- older goes to the other key: nothing is dropped. An entry of another class, or with another GUID, is somebody
+-- else's. Two characters of one name and class on two realms with no names: the first to log in takes the
+-- "Name - " entry (until 30 Nov there was nothing to tell them apart; the GUID does from now on).
+local function FindMine()
+    local chars, me = ns.db.characters, Me()
+    local name = UnitName("player") or "?"
+    local class = select(2, UnitClass("player"))
+    local guid = UnitGUID and UnitGUID("player")
+    local function Mine(e)
+        if type(e) ~= "table" or type(e.settings) ~= "table" then return false end
+        if e.guid ~= nil and guid ~= nil and e.guid ~= guid then return false end
+        return e.class == nil or class == nil or e.class == class
+    end
+    local function Take(old)
+        local e, mine = chars[old], chars[me]
+        if old ~= me and Mine(e) and (type(mine) ~= "table" or (tonumber(e.time) or 0) > (tonumber(mine.time) or 0)) then
+            chars[me], chars[old] = e, mine
+        end
+    end
+    local olds = {}
+    if guid then
+        for key, e in pairs(chars) do
+            if type(e) == "table" and e.guid == guid then olds[#olds + 1] = key end
+        end
+    end
+    olds[#olds + 1] = name .. " - "
+    olds[#olds + 1] = name .. " - ?"
+    if type(ns.realmWas) == "string" and ns.realmWas ~= "" then olds[#olds + 1] = name .. " - " .. ns.realmWas end
+    for _, old in ipairs(olds) do Take(old) end
+    -- (only with the class known, and only when exactly one entry fits: with two, two alts of one name and class
+    -- would each take the other's for good, the critic's dry run of 30 Nov. Then none is taken: the character starts
+    -- as new and both stay in the list to copy from)
+    if chars[me] == nil and class ~= nil and (GetRealmName and GetRealmName() or "") == "" then
+        local found, count = nil, 0
+        local prefix = name .. " - "
+        for key, e in pairs(chars) do
+            if key:sub(1, #prefix) == prefix and Mine(e) and e.class == class and e.guid == nil then
+                found, count = key, count + 1
+            end
+        end
+        if count == 1 then Take(found) end
+    end
+end
+
+-- the name a player reads for a kept character: the realm only where the game gave it a name, or where two kept
+-- characters would read the same
+local function ShortName(key)
+    return key:match("^(.-) %- realm %d+$") or key:match("^(.-) %- %??$") or key
+end
+function ns.CharacterLabel(key)
+    if type(key) ~= "string" then return "?" end
+    local short, me = ShortName(key), Me()
+    for other in pairs(ns.db.characters or {}) do
+        if other ~= key and other ~= me and type(other) == "string" and ShortName(other) == short then return key end
+    end
+    return short
+end
+
 function ns.SetupSetups()
     pcall(MergeRecords)
+    ns.db.beasts, ns.db.keepQuestPins = nil, nil   -- (read by nothing: the review of 30 Nov)
+    local ok, err = pcall(ClearShippedSizes)
+    if not ok and ns.Log then ns.Log("Setups: shipped sizes:", tostring(err)) end
+    ok, err = pcall(TrimSnapshots)
+    if not ok and ns.Log then ns.Log("Setups: trim:", tostring(err)) end
+    -- (dev copy: what the game answered this early, read from the character's own file: whether the GUID and the class
+    -- are there at load on a first login, and what the realm's names say. Not known on 30 Nov 2026)
+    -- (in its own pcall: a nil answer here is the very thing it looks for, and must never stop the load. The code
+    -- critic, 30 Nov: tostring() of select()'s nothing threw)
+    if ns.LabCfg then
+        pcall(function()
+            local guid = UnitGUID and UnitGUID("player")
+            ns.CharSetup().loadSeen = { realm = tostring((GetRealmName and GetRealmName())),
+                norm = tostring((GetNormalizedRealmName and GetNormalizedRealmName())),
+                guid = type(guid) == "string" and guid:match("^%a+%-%d+") or "none",
+                class = tostring((select(2, UnitClass("player")))), when = time() }
+        end)
+    end
+    ok, err = pcall(FindMine)
+    if not ok and ns.Log then ns.Log("Setups: this character's settings:", tostring(err)) end
     -- the presets' first "Before <preset>" setups (2026-10-31) held the preset used
     -- before, not your own settings: cleared once (the user asked)
     if not ns.db.beforeCleared then
@@ -1059,7 +1283,8 @@ function ns.SetupSetups()
     f:RegisterEvent("PLAYER_LOGOUT")
     f:SetScript("OnEvent", function()
         c.loaded = ns.lastSetup
-        ns.db.characters[Me()] = { settings = Snapshot(), class = select(2, UnitClass("player")), time = time() }
+        ns.db.characters[Me()] = { settings = Snapshot(), class = select(2, UnitClass("player")), time = time(),
+                                   guid = UnitGUID and UnitGUID("player") or nil }
     end)
 end
 

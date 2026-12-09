@@ -131,6 +131,12 @@ ns.EDITION = GetMeta and GetMeta(addonName, "X-Edition") or "?"
 -- mockups\waymark-rename-audit.md). Every media path starts here.
 ns.ADDON = addonName
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
+-- One log's pictures (OneLog.lua, WorldPanel.lua, AsToldPanel.lua; out of the Lab 2026-12-07). Forever only: Era's
+-- build leaves the folder out with OneLog.lua
+ns.ONELOG_MEDIA = ns.MEDIA .. "OneLog\\"
+-- Quest marks' pictures (QuestMarks.lua and its parts, PaintedNames.lua, ToldTickRow.lua; out of the Lab 2026-12-07),
+-- beside the shipped small marks of Media\Marks. Forever only: Era's build leaves these files out
+ns.MARKS_MEDIA = ns.MEDIA .. "Marks\\"
 
 -- Whose maps are drawn: "Forever" or "Era". On Classic Era it can be Forever's (dev,
 -- /bfi forevermap: toolsorever_map.py's Waymark_ForeverMap holds Forever's

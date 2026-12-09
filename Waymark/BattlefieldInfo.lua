@@ -39,8 +39,12 @@ local DEFAULTS = {
     areas      = { shown = true, alpha = 1 },
     -- quest ground (QuestGround.lua): where your quests' monsters and things are,
     -- drawn on the map; all: also quests you could take here; look "haze" / "ink" /
-    -- "dots"; color: a colour per quest; drops: the tooltip names the dropped item
-    ground     = { shown = true, alpha = 0.7, all = false, look = "dots", color = true, colorBy = "quest", drops = true, hush = true, arrows = true, quiet = true },
+    -- "dots"; color: a colour per quest; drops: the tooltip names the dropped item.
+    -- The quest marks (QuestMarks.lua, 2026-12-07; Settings > Quests > Quest marks): shown is their eye; marks: drawn
+    -- as ticks, dots and hatching (false: dots only, the objective dots as before); ways: the directions on land you
+    -- have not seen. A save from before: ns.QuestMarksFromBefore
+    ground     = { shown = true, alpha = 0.7, all = false, look = "dots", color = true, colorBy = "quest", drops = true, hush = true, arrows = true, quiet = true,
+                   marks = true, ways = true },
     -- rares and treasure chests from our own data (Wilds.lua): rares, elites (rare
     -- elites), treasure (chest spots); paths: a rare's patrol path while hovered;
     -- size in px; bossLoot: "what they carry" in boss menus (BossLoot.lua; lootWear, lootPos)
@@ -88,6 +92,12 @@ local DEFAULTS = {
                    digitSize = 100, digitBack = 0, digitBold = false },
     softEdges  = { on = false, shape = "square", reach = 2, pins = true },
     mapHour    = { on = true },   -- (MapHour.lua; on for a new player since 2026-11-24, the user: "the hour should be on by default")
+    -- The map's night (Night.lua, NightLamp.lua; out of the Lab 2026-12-07, Forever): after dusk the world's own lights
+    -- on the zone map, and your lamp. Draws nothing without the hour. Players set on, lamp, seen and strength (The
+    -- map's look); the rest are its own (the test bench). points: "none", "road", "fires", "group" (one a group), "every"
+    night      = { on = true, points = "group", strength = 100, size = 100, lava = true, glows = true, city = true,
+                   windows = true, onebyone = true, sky = false, lamp = true, death = true, ground = true, houses = true,
+                   painted = true, sense = 100, gather = 45, seen = true, seenDim = 40 },
     -- coordinates (Coords.lua): size = font size; where = a spot on the map's top
     -- or bottom edge (TOPLEFT, TOP, TOPRIGHT, BOTTOMLEFT, BOTTOM, BOTTOMRIGHT);
     -- side: inside / outside the map; backing: the dark box behind, opacity %;
@@ -241,12 +251,25 @@ local DEFAULTS = {
                    ink = false, inkAlpha = 85, edition = 5,
                    -- (WorldRelief.lua: the same depth on the game's own world map, and the unexplored land there)
                    world = false, worldUnseen = true },
-    -- Our own world map with its quest log (WorldLog.lua, WorldPanel.lua, WorldAlone.lua, BeforeYouGo.lua: out of the
-    -- Lab for 1.3.2). Players set on ("Use the world map"), logKind ("new" or "classic"), sidebar (the log beside it),
-    -- aloneL (L opens the log alone), aimsOpen, loose, before; the rest are its own (the window, the page it shows)
+    -- Our own world map with its quest log (WorldLog.lua, WorldPanel.lua, WorldAlone.lua: out of the Lab for 1.3.2).
+    -- Players set on ("Use the world map"), logKind ("new" or "classic"), sidebar (the log beside it), aloneL (L opens
+    -- the log alone), aimsOpen, loose; the rest are its own (the window, the page it shows). before: Lab/BeforeYouGo.lua's
+    -- switch, back in the Lab since 2026-12-07 with no settings row (the test bench's); kept here, as that file reads it
     worldLog   = { on = true, logKind = "new", sidebar = true, aloneL = false, aloneLMap = false, aimsOpen = false, loose = true, before = true,
                    frame = "engraver", top = "glass", title = "morpheus", mode = "held", fold = false, width = 300, scale = 100,
                    sort = "ground", list = "places", zones = "painted", chainNames = false },
+    -- One log (OneLog.lua, out of the Lab 2026-12-07; Forever only): the tracker, the As told panel and the quest log as
+    -- one. numbers: counts as a number, no strokes. Its own, kept as you play (Setups.lua KEEP_IN): dock, dockLeft,
+    -- show (the joined pair's place and height). on: the bench's switch alone, never set here.
+    -- remarks: the finished quest's line and your own remarks (DoneLine.lua, Remarks.lua; false: silent). dock nil:
+    -- joined as it comes (OneLog.lua). leadShape, searchLook: the bench's alone, never set here (nil: the star; One
+    -- log's search look)
+    onelog     = { numbers = false, remarks = true },
+    -- The dungeon panel (DungeonPanel.lua, out of the Lab 2026-12-07; Forever only): on wherever One log is. Its own,
+    -- kept as you play (Setups.lua KEEP_IN): at, join, sized, openMax, behind, further, last (where it stands alone,
+    -- joined to the tracker or not, its size picked by hand, the open road's most, the quiet lines opened, the dungeon
+    -- last shown). on: the bench's switch alone, never set here
+    dungeonPanel = {},
     -- Waymark's painted continents on the game's own world map (WorldArt.lua; The map's look, off as it comes).
     -- night: the hour's colours there too, where the map follows the hour (/worldart night, the test bench)
     worldArt   = { on = false, night = true },
@@ -402,6 +425,9 @@ BFI_DEBUG_SQUARES = false  -- true = solid yellow squares instead of icons
 
 local function Log(...) print("|cff33ff99Waymark:|r", ...) end
 ns.Log = Log
+-- (the parts in MapPins.lua, MapSize.lua, QuestieOnMap.lua and Commands.lua share their helpers here)
+local B = { Log = Log }
+ns.CoreParts = B
 
 -- our own frames by name, for /bfi check (each module adds its own)
 ns.debugFrames = {}
@@ -566,6 +592,52 @@ function ns.WorldLogFromBefore(db)
     if next(w) ~= nil then db.worldLog = w end
 end
 
+-- The quest marks out of the Lab (2026-12-07): As told's map marks and the objective dots became one block, "Quest
+-- marks" (Settings > Quests): ground.shown its eye, ground.marks "Drawn as" (ticks, dots and hatching; false: dots
+-- only), ground.ways the directions on land not seen. A save from before has no ground.marks: what it showed is kept,
+--   As told's marks on the map (told.on and told.map)   the marks on, ticks, dots and hatching
+--   only the objective dots (ground.shown)               the marks on, dots only
+--   neither                                              the marks off
+-- Once: ground.marks set ends it. Here at InitDB, and in Setups.lua for a character's or a setup's own settings, applied
+-- over the account's at every load (as ns.WorldLogFromBefore). The dev copy's Lab switch (lab.toldmap.on: the marks
+-- were the Lab's) counts as As told's marks, once (lab.toldmap.moved). The old told.map stays saved, unread.
+-- A player who picked another's objectives (the quick panel's Objectives: Questie's icons, or the game's own objectives
+-- and areas) with the dots off keeps that pick: shown stays off, and "Waymark's" gives them the marks when they pick it
+-- (the coordinator's ruling, 7 Dec; read from the saved layers as MapPins.lua's ns.ObjectiveLook reads them).
+-- Forever only: Era is frozen and has no quest marks (the code critic, 7 Dec).
+function ns.QuestMarksFromBefore(db)
+    if not ns.FOREVER then return end
+    local g = db.ground
+    if type(g) ~= "table" or g.marks ~= nil then return end
+    local function Shown(k)
+        local t = db[k]
+        local v = type(t) == "table" and t.shown
+        if v == nil then
+            local d = ns.DEFAULTS and ns.DEFAULTS[k]
+            v = type(d) == "table" and d.shown
+        end
+        return v and true or false
+    end
+    local spotsQuestie = Shown("spots") and type(db.spots) == "table" and db.spots.questieIcons and true or false
+    local anothers = spotsQuestie or Shown("objectives") or Shown("areas")
+    local told = type(db.told) == "table" and db.told or {}
+    local toldMarks = told.on ~= false and told.map ~= false
+    local lab = type(db.lab) == "table" and type(db.lab.toldmap) == "table" and db.lab.toldmap or nil
+    if lab and not lab.moved then
+        if lab.on then toldMarks = true end
+        lab.moved = true
+    end
+    if g.shown == false and anothers then
+        g.marks = true
+    elseif toldMarks then
+        g.shown, g.marks = true, true
+    elseif g.shown ~= false then
+        g.shown, g.marks = true, false
+    else
+        g.shown, g.marks = false, true
+    end
+end
+
 local function InitDB()
     Migrate()
     WaymarkDB = WaymarkDB or {}
@@ -721,914 +793,22 @@ local function InitDB()
         db.turnins = db.turnins or {}
         db.spots = db.spots or {}
         db.questie.iconSet, db.turnins.iconSet, db.spots.shown = "questie", "questie", true
+        -- (one objective look at a time: the quest marks ride ground.shown, on in the defaults since they left the
+        -- Lab, and with the pins on as well the map had both. Off here, as the updater's rule keeps them off for a
+        -- player on another's look; marks true, so picking "Waymark's" gives the marks. Set here, not left to the
+        -- defaults: ground.marks set is what ends ns.QuestMarksFromBefore below, which would turn shown on again
+        -- (it reads Questie's pins only with spots.questieIcons). The release review, 8 Dec)
+        db.ground = db.ground or {}
+        db.ground.shown, db.ground.marks = false, true
     end
     -- (the world map, 1.3.2: every preset but Purist has it, with the new quest log. A save from before: ns.WorldLogFromBefore)
     if db.worldLog == nil then ns.WorldLogFromBefore(db) end
+    ns.QuestMarksFromBefore(db)   -- (the quest marks out of the Lab, 2026-12-07: once)
     CopyDefaults(db, DEFAULTS)
     ns.db = db
     ns.ShareQuestLook()  -- (turn-ins: the givers' opacity, size, icons)
 end
 ns.DEFAULTS, ns.CopyDefaults = DEFAULTS, CopyDefaults
-
--- Whether a layer shows right now: its own setting, unless the active context
--- profile (Profiles.lua) says otherwise. Use this instead of reading .shown.
--- A layer you switch on the map (toggle button, key binding) while a profile
--- overrides it: your switch wins, until the active profile changes.
-local manual, manualFor = {}, nil
-
-local function ActiveKey()
-    return ns.ActiveProfileKey and ns.ActiveProfileKey() or nil
-end
-
-function ns.IsShown(group)
-    local cfg = ns.db and ns.db[group]
-    if not cfg then return false end
-    local profile = ns.ActiveProfile and ns.ActiveProfile()
-    if profile and profile.layers and profile.layers[group] ~= nil then
-        local key = ActiveKey()
-        if manualFor ~= key then wipe(manual) manualFor = key end
-        if manual[group] ~= nil then return manual[group] end
-        return profile.layers[group]
-    end
-    return cfg.shown and true or false
-end
-
--- Performance mode (Options' Performance mode page): for handhelds and older PCs. While it's on,
--- each item the player left ticked runs lighter; their own settings stay as they are, so turning
--- it off brings everything back. Items: art (painted continents), warm (map art loaded ahead),
--- detail (close-up tiles), ground (quest areas: objective spots instead), effects (time of day,
--- soft edges, clear view), ticks (the map's checks 4 a second, not 10), relief (the lie of the land:
--- off) and reliefHour (kept, its light stands still). ns.IsShown stays the
--- player's choice (the settings and toggle buttons show and switch that): it's applied where drawn
-ns.PERF_ITEMS = { "art", "warm", "detail", "ground", "effects", "ticks", "relief", "reliefHour" }
-function ns.Perf(item)
-    local p = ns.db and ns.db.perf
-    return p and p.on and p.items[item] ~= false or false
-end
--- a ticker's seconds between looks, slower in performance mode
-function ns.Tick(s) return ns.Perf("ticks") and math.max(s, 0.25) or s end
-
--- whether the active profile decides this layer right now (its label, or nil)
-function ns.ProfileOverrides(group)
-    local profile = ns.ActiveProfile and ns.ActiveProfile()
-    if profile and profile.layers and profile.layers[group] ~= nil then
-        local key = ActiveKey()
-        return key and ns.PROFILE_LABELS and ns.PROFILE_LABELS[key] or "a profile"
-    end
-end
-
--- Switch a layer from the map: what you see flips, whether your own setting or
--- the active profile decides it. key: the setting ("shown" for layers).
-function ns.ToggleLayer(group, key)
-    local cfg = ns.db[group]
-    if not cfg then return end
-    local profile = ns.ActiveProfile and ns.ActiveProfile()
-    -- a fight is too short a context to remember clicks in: switching a layer off mid-fight and
-    -- having it back after confuses people. So there a click is plain: it's your own setting, and
-    -- a rule the combat profile had for the layer goes, or the click wouldn't hold
-    if key == "shown" and ActiveKey() == "combat" then
-        cfg.shown = not ns.IsShown(group)
-        if profile and profile.layers and profile.layers[group] ~= nil then
-            profile.layers[group] = nil
-            if ns.RefreshControls then ns.RefreshControls() end  -- (the profiles page)
-        end
-        ns.OnSettingChanged(group, key)
-        return
-    end
-    -- toggles.saveToProfile: where the active context profile decides the layer, the click is
-    -- kept in it, so the layer is that way every time you're in that context again. A layer it
-    -- leaves alone is a plain click: your own setting, not one undone as you leave town
-    if key == "shown" and ns.ProfileOverrides(group) and ns.db.toggles.saveToProfile then
-        profile.layers[group] = not ns.IsShown(group)
-        manual[group] = nil
-        ns.OnSettingChanged(group, key)
-        if ns.RefreshControls then ns.RefreshControls() end  -- (the profiles page)
-        return
-    end
-    if key == "shown" and ns.ProfileOverrides(group) then
-        local now = ns.IsShown(group)  -- (also starts the override list for this profile)
-        manual[group] = not now
-    else
-        cfg[key] = not cfg[key]
-    end
-    ns.OnSettingChanged(group, key)
-end
-
--- Quest givers: one switch for pick-ups and turn-ins, learned givers too. Each has its own with
--- advanced settings; read from the layers, as objectives are.
-local GIVERS = { "questie", "turnins", "learned" }
-function ns.QuestGiversOn()
-    for _, g in ipairs(GIVERS) do
-        if ns.IsShown(g) then return true end
-    end
-    return false
-end
-function ns.SetQuestGivers(on)
-    for _, g in ipairs(GIVERS) do
-        if ns.IsShown(g) ~= (on and true or false) then ns.ToggleLayer(g, "shown") end
-    end
-end
-
--- Objectives: one switch and a look. "questie": our objective spots in Questie's icons, where it's
--- loaded, and then the first choice. "waymark": in our own. "yours": we leave them alone, the game's
--- own markers and quest areas. db.objectiveLook: the look last picked. Worked out from the layers themselves (each still has its
--- own switch with advanced settings), so a preset or a profile can't leave it out of step.
--- Since 2026-11-07 (the user): three looks. Waymark's: our dots (quest ground), or with db.objectivePins
--- our pins (the spots); docked with dock.splitQuests both, pins on the minimap and dots on the map.
--- Questie's: the pins in Questie's icons, as set in Questie. Blizzard's ("yours"): the game's own.
--- (A "dots" look was briefly its own: it reads as Waymark's.)
-local function LookLayers(look)
-    if look == "questie" then return { spots = true } end
-    if look == "yours" then return { objectives = true, areas = true } end
-    return ns.db.objectivePins and { spots = true } or { ground = true }
-end
-local function Objectives() return ns.FOREVER and { "spots", "ground", "objectives", "areas" } or { "spots", "ground" } end
-function ns.ObjectivesOn()
-    for _, g in ipairs(Objectives()) do
-        if ns.IsShown(g) then return true end
-    end
-    return false
-end
--- (the look you picked wins where the layers agree with it: read from the spots' icons alone, a
--- switch off and on came back as Waymark's though Questie's was picked, the user)
-function ns.ObjectiveLook()
-    local look, questie = ns.db.objectiveLook, ns.QuestieArt()
-    if look == "dots" then look = "waymark" end
-    if (look == "questie" and not questie) or (look == "yours" and not ns.FOREVER) then look = nil end
-    if ns.IsShown("spots") then
-        if look == "questie" or look == "waymark" then return look end
-        return ns.SpotsQuestieArt() and "questie" or "waymark"
-    end
-    if ns.IsShown("ground") then return "waymark" end
-    if ns.FOREVER and (ns.IsShown("objectives") or ns.IsShown("areas")) then return "yours" end
-    return look or (questie and "questie" or "waymark")
-end
-function ns.SetObjectives(on, look)
-    look = look or ns.ObjectiveLook()
-    if look == "dots" then look = "waymark" end
-    ns.db.objectiveLook = look
-    if (look == "questie" or look == "waymark") and (ns.db.spots.questieIcons and true or false) ~= (look == "questie") then
-        ns.db.spots.questieIcons = look == "questie"
-        ns.SpotIconsChanged()
-        if ns.RedrawQuestie then ns.RedrawQuestie() end
-    end
-    for _, g in ipairs(Objectives()) do
-        local want = on and LookLayers(look)[g] or false
-        if ns.IsShown(g) ~= want then ns.ToggleLayer(g, "shown") end
-    end
-end
-
--- Questie's look without Questie. A player who had Questie when the objectives were switched on has the
--- pins in Questie's icons; with Questie switched off after, the pins stayed, in our own icons, the Look row
--- read "Waymark's" with its dots off and Objective icons unticked, and nothing said how to get the dots (the
--- user on a clean install, 2026-11-16: "no obvious way to turn the dots on"). So at login: Questie's look
--- with no Questie becomes Waymark's own (its dots, or its icons where those were chosen), and is remembered,
--- so the day Questie is back its look is too.
-do
-    local f = CreateFrame("Frame")
-    f:RegisterEvent("PLAYER_LOGIN")
-    f:SetScript("OnEvent", function() C_Timer.After(2, function()   -- (once the layers are set up)
-        local db = ns.db
-        if not (db and db.spots and ns.QuestieArt) then return end
-        local questie = ns.QuestieArt()
-        local ok, err = pcall(function()
-            if not questie and (db.objectiveLook == "questie" or (db.spots.questieIcons and ns.IsShown("spots") and not db.objectivePins)) then
-                local on = ns.ObjectivesOn()
-                db.spots.questieIcons = false
-                ns.SetObjectives(on, "waymark")
-                db.questieLookWas = true
-            elseif questie and db.questieLookWas then
-                db.questieLookWas = nil
-                ns.SetObjectives(ns.ObjectivesOn(), "questie")
-            end
-        end)
-        if not ok and ns.Log then ns.Log("Objectives look:", tostring(err)) end
-    end) end)
-end
-
--- Waymark's look as pins (true) or dots
-function ns.SetObjectivePins(v)
-    ns.db.objectivePins = v and true or false
-    if ns.ObjectivesOn() and ns.ObjectiveLook() == "waymark" then ns.SetObjectives(true, "waymark") end
-end
-
--- what a toggle shows: the layer as you see it now
-function ns.LayerOn(group, key)
-    if key == "shown" then return ns.IsShown(group) end
-    return ns.db[group] and ns.db[group][key] and true or false
-end
-
--- A map's size in yards (width east-west, height north-south), from the game's
--- world positions of its corners; cached per map
-local mapYards = {}
-function ns.MapYards(mapID)
-    if mapYards[mapID] then return mapYards[mapID][1], mapYards[mapID][2] end
-    if not (mapID and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
-    local ok1, c1, a = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(0, 0))
-    local ok2, c2, b = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(1, 1))
-    if not (ok1 and ok2 and a and b and c1 == c2) then return end
-    local ax, ay = a:GetXY()
-    local bx, by = b:GetXY()
-    local w, h = math.abs(ay - by), math.abs(ax - bx)
-    if w == 0 or h == 0 then return end
-    mapYards[mapID] = { w, h }
-    return w, h
-end
-
--- Everything redraws: after a profile switch, or when unsure what changed
--- (also what a context profile can switch that isn't a pin layer: the tracker,
--- close-up detail, unexplored areas, the header; and learned givers and dungeon
--- entrances. A profile starting or ending, or a setup loaded, calls this.)
-function ns.RedrawAll()
-    for _, fn in ipairs({ "RedrawQuestie", "RedrawRares", "RedrawTownsfolk", "RedrawWaypoints",
-                          "RedrawGather", "RedrawTransports", "RedrawFishing", "UpdateCoords", "UpdateClock", "UpdateMapHour", "UpdateLine", "RedrawLearned",
-                          "RedrawDungeonEntrances", "UpdateDetail", "UpdateZoneName" }) do
-        if ns[fn] then pcall(ns[fn]) end
-    end
-    if ns.UpdateTracker then pcall(ns.UpdateTracker, true) end
-    if ns.UpdateExplore then pcall(ns.UpdateExplore, true) end
-    if ns.UpdateZoneArt then pcall(ns.UpdateZoneArt) end  -- (the fog on the continent too)
-    if ns.ApplyGroups then pcall(ns.ApplyGroups) end
-end
-
--- This client's map canvas has no EnumerateAllPins, so walk the pools directly
-local function EachPin(map, fn)
-    for template, pool in pairs(map.pinPools or {}) do
-        for pin in pool:EnumerateActive() do fn(pin, template) end
-    end
-end
-ns.EachPin = EachPin
-
--- The level of the map's buttons (the X, the big map arrow, the gear, town / city /
--- dock, the toggles, coordinates, Map only): above everything laid over the map
--- area, the dungeon map and the cave view (area + 5000 and their layers, Dungeon.lua
--- / Cave.lua), the hover label (+5500, Explore) and an inside header (+5600, ZoneName)
-function ns.ButtonLevel(map)
-    local area = map.ScrollContainer or map
-    return math.min(math.max((map.BorderFrame or map):GetFrameLevel() + 10, area:GetFrameLevel() + 5700), 9700)
-end
-
--- Frame levels of the map's own layers, for things we draw on the canvas that
--- aren't pins (detail tiles, the line). The explored-area art is a pin around
--- level 2000, above the base map, so anything drawn under it is hidden where
--- the zone is explored. Returns the explored-art level and the highest pin level.
-local levelCache = { t = 0 }
-function ns.CanvasLevels(map)
-    -- walking every pin is cheap once, not ten times a second: reuse for 1 s
-    local now, mapID = GetTime(), map:GetMapID()
-    if now - levelCache.t < 1 and levelCache.mapID == mapID then
-        return levelCache.explore, levelCache.top, levelCache.bottom
-    end
-    local explore, top, bottom = nil, 0, nil
-    local others = {}
-    EachPin(map, function(pin, template)
-        local lvl = pin:GetFrameLevel()
-        if template == "MapExplorationPinTemplate" then
-            explore = math.max(explore or 0, lvl)
-        else
-            others[#others + 1] = lvl
-        end
-        if lvl > top then top = lvl end
-    end)
-    -- bottom: the lowest pin above the explored art (the ones under it are hidden by it)
-    for _, lvl in ipairs(others) do
-        if lvl > (explore or 0) then bottom = math.min(bottom or lvl, lvl) end
-    end
-    -- (the lowest seen, not the lowest now: a layer switched off or redrawing left the art
-    -- levels free to move, and a masked layer moved to a new level blinks)
-    if bottom and (not levelCache.floor or bottom < levelCache.floor) then levelCache.floor = bottom end
-    bottom = levelCache.floor
-    levelCache.t, levelCache.mapID, levelCache.explore, levelCache.top, levelCache.bottom = now, mapID, explore, top, bottom
-    return explore, top, bottom
-end
-
--- A level for something we draw over the map art (unexplored areas, detail
--- tiles, the day tint): `above` levels over the explored-area art, but always
--- under every pin, whatever levels this client gives them
--- The map's art layers by name, lowest first: ns.ArtLevel(map, "ground"). All sit above the explored-area
--- art and under every pin. Same number: no order promised between them.
---   fog     the unexplored pieces (Explore.lua)
---   ground  what the land is: the close-up tiles, the steep-ground print, the map's wear
---   wash    a see-through sheet over the ground: the Fisherman's wash, the land's light
---   flash   the discovery flash, the hour's lamp
---   ink     the player's own ink
---   marks   places printed or pencilled on the map: landmark signs, told rings, stains (the Lab)
-ns.ART_LEVELS = { fog = 0, ground = 1, wash = 2, flash = 3, ink = 4, marks = 5 }
-
-function ns.ArtLevel(map, above)
-    if type(above) == "string" then above = ns.ART_LEVELS[above] or 0 end
-    local explore, _, bottom = ns.CanvasLevels(map)
-    local want = (explore or (map:GetCanvas():GetFrameLevel() + 1997)) + (above or 0)
-    if bottom and want > bottom - 1 then
-        want = math.max(1, bottom - 4 + (above or 0))
-    end
-    return want
-end
-
--- Pin groups ------------------------------------------------------------
-
-local TEMPLATE_GROUPS = {
-    BFIQuestiePinTemplate   = "questie",
-    QuestPinTemplate        = "objectives",
-    QuestBlobPinTemplate    = "areas",
-    BFIQuestPOIPinTemplate  = "objectives",  -- (ours since 2026-11-10: QuestPOI.lua)
-    BFIQuestBlobPinTemplate = "areas",
-    GroupMembersPinTemplate = "party",
-    BFIWaypointPinTemplate  = "waypoints",
-    BFIRarePinTemplate      = "rares",
-    BFITownsfolkPinTemplate = "townsfolk",
-    BFIGatherPinTemplate    = "gather",
-    BFILearnedPinTemplate   = "learned",
-    BFIDungeonPinTemplate   = "dungeons",
-}
-
-local function GroupOf(pin, template)
-    return pin.bfiGroup or TEMPLATE_GROUPS[template]
-end
-ns.PinGroupOf = GroupOf  -- (for /bfi check)
-
--- Blizzard pins can show themselves or reset their alpha, so this is reapplied
--- after provider refreshes and once a second while the map is open
--- Pins in areas you haven't explored can be hidden: quest pins and the rest
--- (townsfolk, rares, nodes...) each by their own setting (explore.hideQuests /
--- hideOthers; Explore.lua knows which areas you've found)
-local QUEST_PIN_GROUPS = { questie = true, turnins = true, spots = true, objectives = true, learned = true }
-local OTHER_PIN_GROUPS = { townsfolk = true, rares = true, gather = true, waypoints = true, dungeons = true }
-
-local function HiddenUnexplored(pin, group, mapID)
-    local e = ns.db.explore
-    local quest = QUEST_PIN_GROUPS[group]
-    if not ((quest and e.hideQuests) or (OTHER_PIN_GROUPS[group] and e.hideOthers)) then return false end
-    local x, y = pin.normalizedX, pin.normalizedY
-    return x and ns.IsUnexploredAt and ns.IsUnexploredAt(mapID, x, y) or false
-end
-
--- quest pins (ours and the game's) sitting in a neighbouring zone's part
--- of the map art (outside.hideQuests; Explore.lua asks the continent map)
-local function HiddenOutside(pin, group, mapID)
-    if not (ns.db.outside.hideQuests and QUEST_PIN_GROUPS[group]) then return false end
-    local x, y = pin.normalizedX, pin.normalizedY
-    return x and ns.IsOutsideZone and ns.IsOutsideZone(mapID, x, y) or false
-end
-
--- objective pins of quests you don't track (outside.trackedOnly; tracked: the
--- set from ns.TrackedQuests, made once per pass)
-local function HiddenUntracked(pin, group, tracked)
-    if not tracked then return false end
-    local id
-    if group == "spots" then id = pin.questId
-    elseif group == "objectives" then id = pin.questID end
-    return id ~= nil and not tracked[id]
-end
-
--- A pin layer's opacity: its own, times every pin's (pins.alpha)
-function ns.PinAlpha(group)
-    local cfg = ns.db[group]
-    return (cfg and cfg.alpha or 1) * (ns.db.pins.alpha or 1)
-end
-
--- The border, header and buttons' opacity (mapFrame.frameAlpha)
-function ns.FrameAlpha()
-    return ns.db and ns.db.mapFrame.frameAlpha or 1
-end
-
--- The map border's style as drawn: "none" while the border is switched off
--- (or clear view hides it)
--- own: the map border as set, clear view or not (the tracker and quest window
--- "same as the map's" take it so: clear view hides only the map's own)
-function ns.MapBorderStyle(own)
-    local b = ns.db.border
-    if not own and ns.ClearViewHidesFrame and ns.ClearViewHidesFrame() then return "none" end
-    if not own and ns.SoftEdgesOn and ns.SoftEdgesOn() then return "none" end
-    return b.shown == false and "none" or b.style
-end
-
--- quest ground's "pins" look: the objective spot pins stand in for the ground
-function ns.SpotsAsGround()
-    local g = ns.db and ns.db.ground
-    return g and (g.look == "pins" or ns.Perf("ground")) and ns.IsShown("ground") or false
-end
--- Docked with dock.splitQuests: one of the two faces each, spots on the minimap, ground on the
--- map (the big map counts as the map). Only with both to choose from; "pins" ground is the spots.
-function ns.DockSplit()
-    return ns.db.dock.splitQuests and ns.Docked and ns.Docked() and ns.IsShown("ground")
-        and ns.db.ground.look ~= "pins" or false
-end
-function ns.SplitHides(layer)
-    if not ns.DockSplit() then return false end
-    local minimap = ns.DockMinimapFace() and not ns.DockBigMovable()
-    if layer == "ground" then return minimap end
-    return not minimap
-end
-
--- (building: the pins made for this map, the face aside: ApplyGroups shows them per face.
--- Left out here, the map face's spots were never made and the minimap had none.)
-local function PinsShown(group, building)
-    -- (the Lab: the real minimap lies over the map and draws you and your group itself)
-    if group == "party" and ns.MinimapDrawsYou and ns.MinimapDrawsYou() then return false end
-    if group == "spots" and ns.SpotsAsGround() then return true end
-    if group == "spots" and not building and ns.SplitHides("spots") then return false end
-    -- (the game's blue quest areas: a mesh over a map this small. On the big map they stay)
-    if group == "areas" and ns.Docked and ns.Docked() and not (ns.MapIsBig and ns.MapIsBig()) then return false end
-    return ns.IsShown(group)
-end
-
--- Quest ground draws on the zone's map, which a cave's view or map covers: in a cave its objective
--- spot pins stand in, whatever its look (the "pins" look already is them)
-local function GroundInCave(group)
-    return group == "spots" and ns.IsShown("ground")
-end
-
--- One pin per quest: what our givers and turn-ins show on this map (ours), and the learned
--- turn-ins (handIn). The game's "?" for a finished quest stands where ours does, and
--- learned's "All I've learned" can repeat a giver. Nil with neither of those layers on.
-local function ShownQuests(map, mapID)
-    if not (ns.IsShown("objectives") or ns.IsShown("learned")) then return nil end
-    local ours, handIn = {}, {}
-    EachPin(map, function(pin, template)
-        local group = GroupOf(pin, template)
-        if (group == "questie" or group == "turnins") and PinsShown(group)
-            and not HiddenUnexplored(pin, group, mapID) and not HiddenOutside(pin, group, mapID) then
-            for _, id in ipairs(pin.icon and pin.icon.quests or { pin.questId }) do ours[id] = true end
-        elseif group == "learned" and PinsShown(group) and pin.info then
-            for _, id in ipairs(pin.info.turnins) do handIn[id] = true end
-        end
-    end)
-    return ours, handIn
-end
-
-local function HiddenDouble(pin, group, ours, handIn)
-    if not ours then return false end
-    if group == "objectives" then
-        return pin.questID ~= nil and (ours[pin.questID] or handIn[pin.questID]) or false
-    elseif group == "learned" and pin.info then
-        for _, list in ipairs({ pin.info.available, pin.info.turnins }) do
-            for _, id in ipairs(list) do
-                if not ours[id] then return false end
-            end
-        end
-        return true
-    end
-    return false
-end
-
-function ns.ApplyGroups()
-    local map = BattlefieldMapFrame
-    if not map or not ns.db then return end
-    if ns.DockQuestiePins then ns.DockQuestiePins() end
-    if ns.QuestGroundFace then ns.QuestGroundFace() end
-    -- (the game's objectives and quest areas both draw nothing with this off, whatever
-    -- our toggles say, and a new character has it off. It's only ever turned on here.)
-    if ns.FOREVER and (ns.IsShown("objectives") or ns.IsShown("areas")) and not GetCVarBool("questPOI")
-        and not (ns.QuestieKeepsObjectivesOff and ns.QuestieKeepsObjectivesOff()) then
-        SetCVar("questPOI", "1")
-    end
-    local mapID = map:GetMapID()
-    local tracked = ns.db.outside.trackedOnly and ns.TrackedQuests and ns.TrackedQuests() or nil
-    local ours, handIn = ShownQuests(map, mapID)
-    EachPin(map, function(pin, template)
-        local group = GroupOf(pin, template)
-        local cfg = group and ns.db[group]
-        if cfg then
-            local cave = ns.MapCaves and ns.MapCaves[mapID] and GroundInCave(group)
-            pin:SetShown((PinsShown(group) or cave) and not HiddenUnexplored(pin, group, mapID)
-                and not HiddenOutside(pin, group, mapID) and not HiddenUntracked(pin, group, tracked)
-                and not HiddenDouble(pin, group, ours, handIn)
-                -- (the Lab's By sight: smoke, a figure and a letter stand in for the quest givers' pins)
-                and not (ns.BySightHides and ns.BySightHides(group, pin)))
-            -- our pins add their own dimming (party objectives) on top of the group alpha
-            if template == "BFIQuestiePinTemplate" then
-                pin:ApplyCurrentAlpha()
-            else
-                pin:SetAlpha(ns.PinAlpha(group))
-            end
-        end
-    end)
-end
-
--- A pin layer's size right now (group: its settings group; own: its size
--- setting). In town view it's the layer's town size (townView.sizes[group]),
--- or its own times townView.pinScale where that isn't set. On a map scaled
--- down below pins.minMapScale, pins keep the size they'd have at that scale,
--- so they stay readable.
--- (view: "townView" or "cityView", the same for a capital in city view)
--- The place's one slider (pinScale, "Pin size in towns") is on top of every pin there, always. It used to
--- skip a layer with a size of its own there (view.sizes), so "All pins" did not move all pins: "the sliders
--- for pinsize are confusing", the user 2026-11-15. The sizes of their own stay as data (the presets' look in
--- towns, and what a layer's own Size slider moves while you stand in one); their fourteen sliders are gone.
-function ns.TownPinSize(group, view)
-    local t = ns.db[view or "townView"]
-    local all = t.pinScale or 1
-    -- (in town and city view the turn-ins are the givers' size: one slider for both, the user 2026-11-08)
-    if group == "turnins" then
-        return (t.sizes.questie or (ns.db.turnins and ns.db.turnins.scale or 1)) * all
-    end
-    return (t.sizes[group] or (ns.db[group] and ns.db[group].scale or 1)) * all
-end
-
--- (objective pins and dots: one size everywhere, the Quests page's; town view's own row for them didn't move
--- the dots and read as broken, the user 2026-11-08 by the Relay: decoupled)
-local NOT_IN_TOWN = { spots = true, ground = true }
-ns.PIN_NOT_IN_TOWN = NOT_IN_TOWN
-
-function ns.PinScale(group, own)
-    local s = own or 1
-    if NOT_IN_TOWN[group] then
-        -- (as on the map)
-    elseif ns.InCityView and ns.InCityView() then
-        s = ns.TownPinSize(group, "cityView")
-    elseif ns.InTownView and ns.InTownView() then
-        s = ns.TownPinSize(group)
-    end
-    local map = BattlefieldMapFrame
-    local floor = ns.db.pins.minMapScale or 0
-    if map and floor > 0 then
-        -- (the slider's scale: Waymark's size isn't a shrunken map)
-        local scale = map:GetEffectiveScale() / UIParent:GetEffectiveScale() / ns.AddonScale()
-        -- (pins.sizeAll: the settings' "Size of all pins" has been moved, 2026-11-15. The number is then the
-        -- size of every pin, below the map's scale too. Without it, the old floor: never smaller than the
-        -- map's scale makes them, so nobody's pins change until they touch the slider.)
-        if scale > 0 then s = s * (ns.db.pins.sizeAll and floor / scale or math.max(1, floor / scale)) end
-    end
-    return s
-end
-
--- Objective size goes through the map's own pin scale (0.6 on this map), so
--- Blizzard keeps positions right. Pins without scaling limits, like the quest
--- area overlay, ignore it.
-function ns.ApplyScales(group)
-    local map = BattlefieldMapFrame
-    if not map or not ns.db then return end
-    if group == "objectives" and ns.basePinScale then
-        local s = ns.basePinScale * ns.PinScale("objectives", ns.db.objectives.scale)
-        -- SetGlobalPinScale may rely on EnumerateAllPins, which this client lacks;
-        -- the field is what pins read, and we rescale them ourselves below
-        if not (map.SetGlobalPinScale and pcall(map.SetGlobalPinScale, map, s)) then
-            map.globalPinScale = s
-        end
-    end
-    EachPin(map, function(pin)
-        if pin.ApplyCurrentScale then pin:ApplyCurrentScale() end
-    end)
-end
-
--- Blizzard's quest pins set right-click pass-through when placed, which the game
--- blocks in combat once our code is on the path (see ns.SafePassthrough). So in
--- combat a refresh waits for combat to end; on a map change the old pins go now.
-local deferred = {}
-local regenFrame = CreateFrame("Frame")
-regenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-regenFrame:SetScript("OnEvent", function()
-    for provider in pairs(deferred) do
-        deferred[provider] = nil
-        pcall(provider.RefreshAllData, provider)
-    end
-end)
-
--- Tags every pin a provider creates so it can be handled as a group
-local function TrackPins(map, provider, group)
-    local orig = provider.RefreshAllData
-    provider.RefreshAllData = function(self, ...)
-        if InCombatLockdown() then
-            if self.bfiDrawnMap ~= map:GetMapID() and self.RemoveAllData then
-                pcall(self.RemoveAllData, self)
-            end
-            deferred[self] = true
-            if ns.Trail then ns.Trail("in a fight, held: " .. tostring(group)) end
-            return
-        end
-        self.bfiDrawnMap = map:GetMapID()
-        local before = {}
-        pcall(EachPin, map, function(pin) before[pin] = true end)
-        orig(self, ...)
-        pcall(EachPin, map, function(pin)
-            if not before[pin] then pin.bfiGroup = group end
-        end)
-        pcall(ns.ApplyGroups)
-    end
-end
-
--- The game's other pins set themselves up the same way, each one blocked in a fight: rares and
--- points of interest appear mid-fight (a friend's 1.2.2: SetPropagateMouseClicks and
--- SetPassThroughButtons, from AcquirePin). Same wait for those that place pins as things change.
--- Not the flags, the corpse, or the group's and the art's own pins, wanted at once and made once.
-local WAIT_IN_COMBAT = { "VignetteDataProviderMixin", "AreaPOIDataProviderMixin", "AreaPOIEventDataProviderMixin",
-    "GossipDataProviderMixin", "FlightPointDataProviderMixin", "PetTamerDataProviderMixin", "DigSiteDataProviderMixin",
-    "DungeonEntranceDataProviderMixin", "MapLinkDataProviderMixin", "SelectableGraveyardDataProviderMixin",
-    "EncounterJournalDataProviderMixin", "QuestOfferDataProviderMixin" }
-local function GamePinsWait(map)
-    local base = MapCanvasDataProviderMixin and MapCanvasDataProviderMixin.RefreshAllData
-    local wait = {}
-    for _, name in ipairs(WAIT_IN_COMBAT) do
-        local mixin = _G[name]
-        if mixin and mixin.RefreshAllData and mixin.RefreshAllData ~= base then wait[mixin.RefreshAllData] = name end
-    end
-    for provider in pairs(map.dataProviders or {}) do
-        local orig = provider.RefreshAllData
-        local name = wait[orig]
-        if name then
-            provider.bfiDrawnMap = map:GetMapID()  -- (what's on the map now is this map's)
-            provider.RefreshAllData = function(self, ...)
-                if InCombatLockdown() then
-                    if self.bfiDrawnMap ~= map:GetMapID() and self.RemoveAllData then
-                        pcall(self.RemoveAllData, self)
-                    end
-                    deferred[self] = true
-                    if ns.Trail then ns.Trail("in a fight, held: " .. name) end
-                    return
-                end
-                self.bfiDrawnMap = map:GetMapID()
-                -- (the place icons, laid again: under our painted continent they step aside, ZoneArt.lua)
-                if name == "AreaPOIDataProviderMixin" or name == "AreaPOIEventDataProviderMixin" then
-                    orig(self, ...)
-                    if ns.ZoneArtPlaces then ns.Safe("ZoneArt places", ns.ZoneArtPlaces) end
-                    return
-                end
-                return orig(self, ...)
-            end
-        end
-    end
-end
-
--- The corpse's tombstone is only looked for as the map opens or changes: fine for the world map,
--- but ours stays open, so dying and releasing drew nothing. So it's looked for at those moments too.
-local function CorpseFollows(map)
-    local mixin = DeathMapDataProviderMixin
-    local provider
-    for p in pairs(mixin and map.dataProviders or {}) do
-        if p.RefreshAllData == mixin.RefreshAllData then provider = p end
-    end
-    if not provider then return end
-    local function Look()
-        if InCombatLockdown() then
-            deferred[provider] = true
-            return
-        end
-        pcall(provider.RefreshAllData, provider)
-    end
-    local f = CreateFrame("Frame")
-    f:RegisterEvent("PLAYER_DEAD")
-    f:RegisterEvent("PLAYER_ALIVE")   -- (released: a ghost, the corpse has a place)
-    f:RegisterEvent("PLAYER_UNGHOST")
-    f:SetScript("OnEvent", function()
-        Look()
-        C_Timer.After(1, Look)  -- (in case the game knows the place a moment later)
-    end)
-end
-
-local function AddProvider(map, mixin, label, group)
-    if not mixin then
-        Log(label, "provider not found, skipping")
-        return
-    end
-    local provider = CreateFromMixins(mixin)
-    if group then TrackPins(map, provider, group) end
-    if group == "areas" then ns.questAreas = provider end  -- (QuestGround thins its border as you zoom)
-    local ok, err = pcall(map.AddDataProvider, map, provider)
-    if not ok then
-        -- half set up (Classic Era's quest provider): it would error on every map change
-        if not ns.FOREVER then pcall(map.RemoveDataProvider, map, provider) end
-        Log(label, "failed:", err)
-        return nil
-    end
-    return provider
-end
-
--- Resize ----------------------------------------------------------------
-
--- Waymark's size: every frame of ours bigger or smaller together, without the
--- game's UI scale. The map's scale is ns.db.scale times this; our windows on
--- UIParent register with ns.AddonWindow; things kept "the same size on screen"
--- on the map use ns.AddonScale() / the map's scale. Pins stay in step with the map.
-ns.MIN_ADDON_SCALE, ns.MAX_ADDON_SCALE = 0.7, 2
-function ns.AddonScale() return ns.db and ns.db.addonScale or 1 end
-function ns.MapScale() return ns.db.scale * ns.AddonScale() end
-
--- save: called after a size change, to keep the window's saved spot in step
-local addonWindows = {}
-function ns.AddonWindow(f, save)
-    addonWindows[f] = save or true
-    f:SetScale(ns.AddonScale())
-    return f
-end
-
--- each stays where it is on screen. Not while the slider is held: the settings
--- window is one of these, and would slide out from under the cursor.
-local windowsWaiting
-local function ScaleWindows()
-    if IsMouseButtonDown("LeftButton") then
-        C_Timer.After(0.1, ScaleWindows)
-        return
-    end
-    windowsWaiting = nil
-    local g = ns.AddonScale()
-    for f, save in pairs(addonWindows) do
-        local k = f:GetScale() / g
-        if math.abs(k - 1) > 0.001 then
-            local p, rel, rp, x, y = f:GetPoint(1)
-            local one = p and f:GetNumPoints() == 1
-            f:SetScale(g)
-            if one then
-                f:ClearAllPoints()
-                f:SetPoint(p, rel, rp, x * k, y * k)
-            end
-            if save ~= true then save() end
-        end
-    end
-end
-
-function ns.ApplyAddonScale()
-    local map = BattlefieldMapFrame
-    if map then
-        map:SetScale(ns.MapScale())
-        if ns.RestoreMapPosition then ns.RestoreMapPosition() end
-        if ns.ApplyChromeScale then ns.ApplyChromeScale() end
-        if ns.RefreshZoomLevels then ns.RefreshZoomLevels() end
-        pcall(ns.ApplyScales, "objectives")
-    end
-    if ns.Docked and ns.Docked() and ns.ApplyDock then ns.ApplyDock() end
-    if ns.UpdateTracker then ns.UpdateTracker(true) end
-    if ns.ApplyQuestWindow then ns.ApplyQuestWindow("scale") end
-    if ns.UpdateClock then ns.UpdateClock() end
-    if not windowsWaiting then
-        windowsWaiting = true
-        ScaleWindows()
-    end
-end
-
-function ns.SetScale(s)
-    s = math.max(ns.MIN_MAP_SCALE, math.min(ns.MAX_MAP_SCALE, s))
-    -- (the scale the map has now: the slider has already written the new one)
-    local old = BattlefieldMapFrame and BattlefieldMapFrame:GetScale() / ns.AddonScale() or s
-    ns.db.scale = s
-    if BattlefieldMapFrame then BattlefieldMapFrame:SetScale(ns.MapScale()) end
-    -- the map keeps its size on screen: the scale is the size of what's on it
-    -- (pins, text, border). Its size is the corner grip's. (Scale and size each
-    -- changing the map on screen let them pile up: a tiny map at scale 3.)
-    -- A loaded setup brings its own sizes (Setups.lua: keepSizeOff).
-    if math.abs(old - s) > 0.001 and ns.KeepScreenSize and not ns.keepSizeOff then ns.KeepScreenSize(old / s) end
-    -- a moved map keeps its top-left corner where it is (MapControls)
-    if ns.RestoreMapPosition then ns.RestoreMapPosition() end
-    -- the close X and our buttons keep their size on screen (Options)
-    if ns.ApplyChromeScale then ns.ApplyChromeScale() end
-    -- the zoom levels' art size on screen changes with the scale (MapControls'
-    -- ArtX), and a scaled-down map's pins keep a readable size (ns.PinSize)
-    if ns.RefreshZoomLevels then ns.RefreshZoomLevels() end
-    pcall(ns.ApplyScales, "objectives")
-end
-
-local function SetupResize(map)
-    map:SetScale(ns.MapScale())
-    map:HookScript("OnShow", function() map:SetScale(ns.MapScale()) end)
-
-    local grip = CreateFrame("Button", nil, map)
-    grip:SetSize(16, 16)
-    grip:SetPoint("BOTTOMRIGHT", map, "BOTTOMRIGHT", -2, 2)
-    ns.debugFrames.grip = grip
-    -- The grip's corner (mapFrame.gripCorner: "BR", "BL", "TR", "TL"; asked on CurseForge, 2026-11-17: a map
-    -- locked in the screen's top right is pulled out by its bottom-left corner). Its art is turned to point
-    -- out of its corner, the drag grows the map toward it, and the corner opposite stands still (MapControls'
-    -- SetShape). Each place remembers its own corner: the window's is mapFrame.gripCorner, the minimap's
-    -- place's is dock.gripCorner (bottom left until chosen: the square grew from its top right), so going
-    -- from one to the other needs no visit to the settings (the user, 2026-11-19). Docked, Dock.lua turns
-    -- the drag into the square's size and keeps the opposite corner still (DockResize, ResizeBig).
-    -- mapFrame.gripAlpha: how strongly the grip is drawn, on its art so no fader undoes it.
-    local CORNERS = { BR = { "BOTTOMRIGHT", -2, 2, 1, 1 }, BL = { "BOTTOMLEFT", 2, 2, -1, 1 },
-                      TR = { "TOPRIGHT", -2, -2, 1, -1 }, TL = { "TOPLEFT", 2, -2, -1, -1 } }
-    local function Corner()
-        local k
-        if ns.Docked and ns.Docked() then
-            k = ns.db and ns.db.dock and ns.db.dock.gripCorner
-            if not CORNERS[k] then k = "BL" end
-        else
-            k = ns.db and ns.db.mapFrame and ns.db.mapFrame.gripCorner
-            if not CORNERS[k] then k = "BR" end
-        end
-        return CORNERS[k], k
-    end
-    -- the corner of the place the map is in now, and setting it ("Resize from", Options.lua)
-    function ns.GripCorner() return select(2, Corner()) end
-    function ns.SetGripCorner(k)
-        if not (CORNERS[k] and ns.db) then return end
-        if ns.Docked and ns.Docked() then ns.db.dock.gripCorner = k else ns.db.mapFrame.gripCorner = k end
-        ns.PlaceMapGrip()
-    end
-    -- In the corner of the frame that is drawn, not of the map inside it: a frame set's border and our own
-    -- border styles reach out past the map, and the grip sat short of their corner ("kinda missing the
-    -- corners of the frame. Its too far in from it", the user 2026-11-21). The game's own border: as before.
-    local function GripHome()
-        local set, own = ns.debugFrames.labBorder, ns.debugFrames.border
-        if set and set:IsShown() then return set, 0 end
-        if own and own:IsShown() and ns.BorderOutset and ns.BorderOutset() then return own, 1 end
-        return map, 2
-    end
-    function ns.PlaceMapGrip()
-        local c = Corner()
-        local alpha = ns.db and ns.db.mapFrame and tonumber(ns.db.mapFrame.gripAlpha) or 1
-        local home, inset = GripHome()
-        grip:ClearAllPoints()
-        grip:SetPoint(c[1], home, c[1], c[2] / 2 * inset, c[3] / 2 * inset)
-        local l, r = c[4] > 0 and 0 or 1, c[4] > 0 and 1 or 0
-        local t, b = c[5] > 0 and 0 or 1, c[5] > 0 and 1 or 0
-        for _, tex in ipairs({ grip:GetNormalTexture(), grip:GetPushedTexture(), grip:GetHighlightTexture() }) do
-            if tex then
-                tex:SetTexCoord(l, r, t, b)
-                tex:SetAlpha(alpha)
-            end
-        end
-    end
-    -- The grip lies over all of the map: on the DIALOG layer while the map is on a lower one. A layer set on
-    -- the map goes to its children too, the grip with them, and it then lay under the map's own picture at its
-    -- low level: gone after the map had been raised and put back (our map in the game's map window, a Lab
-    -- trial scrapped 2026-11-22), "almost not findable", the user 2026-11-19. So its layer is set again whenever the map's
-    -- is; with the map on DIALOG or higher it shares the map's layer at a level over everything on it.
-    local HIGH_STRATA = { DIALOG = true, FULLSCREEN = true, FULLSCREEN_DIALOG = true, TOOLTIP = true }
-    local gripLevel
-    local function Lift()
-        local s = map:GetFrameStrata()
-        local shared = HIGH_STRATA[s]
-        local want = shared and s or "DIALOG"
-        if grip:GetFrameStrata() ~= want then grip:SetFrameStrata(want) end
-        gripLevel = gripLevel or grip:GetFrameLevel()
-        local level = shared and 9000 or math.max(gripLevel, map:GetFrameLevel() + 1)
-        if grip:GetFrameLevel() ~= level then grip:SetFrameLevel(level) end
-    end
-    Lift()
-    hooksecurefunc(map, "SetFrameStrata", Lift)
-    hooksecurefunc(map, "SetFrameLevel", Lift)
-    map:HookScript("OnShow", Lift)
-    -- A border changed or came back: the grip goes to its corner again. Not while something else holds the
-    -- grip (the Lab's world window puts it in its own corner and gives it back through PlaceMapGrip).
-    function ns.GripFollowBorder()
-        local _, at = grip:GetPoint(1)
-        if at and at ~= map and at ~= ns.debugFrames.labBorder and at ~= ns.debugFrames.border then return end
-        if at ~= GripHome() then ns.PlaceMapGrip() end
-    end
-    map:HookScript("OnShow", function() C_Timer.After(0, ns.GripFollowBorder) end)
-    grip:SetHitRectInsets(-7, -7, -7, -7)  -- (a miss lands on the map and pans it: an easier target)
-    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    ns.PlaceMapGrip()
-
-    -- drag: the map's width and height (MapControls, Shape), nothing else (the
-    -- scale is Size & shape's "Map scale" slider). Right-click: the game's size.
-    local startX, startY, startW, startH, sizing, signX, signY
-    grip:SetScript("OnMouseDown", function(_, button)
-        if button ~= "LeftButton" then return end
-        sizing = ns.SetMapSize ~= nil
-        if not sizing then return end
-        local c, name = Corner()
-        signX, signY = c[4], c[5]
-        -- (docked: Dock.lua reads the cursor's way itself, from the size a bottom-right grip would give)
-        if ns.Docked and ns.Docked() then
-            signX, signY = 1, 1
-        elseif name ~= "BR" and ns.EnsureMapPlaced then
-            ns.EnsureMapPlaced()
-        end
-        startX, startY = GetCursorPosition()
-        -- (from the size it is now, so the corner stays under the cursor)
-        startW, startH = map:GetWidth(), map:GetHeight()
-        grip:SetScript("OnUpdate", function()
-            local x, y = GetCursorPosition()
-            local s = map:GetEffectiveScale()
-            local w, h = startW + signX * (x - startX) / s, startH + signY * (startY - y) / s
-            -- (Shift held: the shape it had, only bigger or smaller; the drag's two ways meet halfway. The user,
-            -- 2026-11-22: "holding shift while dragging it, changes only the size in that aspect, not freesize")
-            if IsShiftKeyDown() and startH > 0 then
-                local k = (w / startW + h / startH) / 2
-                w, h = startW * k, startH * k
-            end
-            ns.SetMapSize(w, h, true)
-        end)
-    end)
-    grip:SetScript("OnMouseUp", function(_, button)
-        if button == "RightButton" then
-            if ns.SetMapSize then ns.SetMapSize(nil, nil) end
-            return
-        end
-        grip:SetScript("OnUpdate", nil)
-        -- let go: the size it was dragged to (with auto shape, this zone's)
-        if sizing then ns.SetMapSize(map:GetWidth(), map:GetHeight()) end
-        if ns.RefreshControls then ns.RefreshControls() end
-    end)
-    grip:SetScript("OnEnter", function()
-        GameTooltip:SetOwner(grip, "ANCHOR_TOPLEFT")
-        GameTooltip:AddLine("Resize")
-        -- (the world map has no auto shape: one shape of its own, Shift keeps it, a right-click sets the zone maps'
-        -- own 3:2 at the height it has. The user, 2026-11-22, of the old lines on it: "Do we need to update this")
-        if ns.WorldMapUp and ns.WorldMapUp() then
-            ns.Hints({ { "Drag", "size and shape" }, { "Shift-drag", "size, the same shape" }, { "Right-click", "the map's own shape" } })
-            GameTooltip:Show()
-            return
-        end
-        local auto = ns.db.mapFrame.autoWidth and ns.db.mapFrame.rememberShapes
-        if auto then GameTooltip:AddLine("Auto shape: dragging saves the shape for this zone.", 1, 1, 1, true) end
-        ns.Hints({ { "Drag", "size and shape" }, { "Right-click", auto and "this zone automatic again" or "default aspect" } })
-        GameTooltip:Show()
-    end)
-    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
-end
 
 -- Settings --------------------------------------------------------------
 
@@ -1656,7 +836,9 @@ function ns.OnSettingChanged(group, key)
         return
     end
     if group == "notebook" and ns.NotebookRefresh then ns.NotebookRefresh() end
-    if group == "told" and ns.ToldSettingChanged then ns.ToldSettingChanged() end
+    -- (the quest marks' own three: drawn again at once; an opacity drag is QuestGround's alone)
+    if (group == "told" or (group == "ground" and (key == "shown" or key == "marks" or key == "ways")))
+        and ns.ToldSettingChanged then ns.ToldSettingChanged() end
     if group == "frames" and ns.FramesRefresh then ns.FramesRefresh() end
     if group == nil and key == "searchButton" and ns.SearchSettingChanged then ns.SearchSettingChanged() end
     if group == "coords" and ns.PlaceSearch then ns.PlaceSearch() end  -- (the magnifier sits over them)
@@ -1670,7 +852,8 @@ function ns.OnSettingChanged(group, key)
         ns.ApplyAddonScale()
     elseif (QUESTIE_GROUPS[group] and (key == "shown" or key == "color" or key == "plain"
                                       or key == "spacing" or key == "maxPer"))
-        or (group == "ground" and (key == "shown" or key == "look")) then  -- ("pins": the spot pins)
+        or (group == "ground" and (key == "shown" or key == "look" or key == "marks")) then  -- ("pins": the spot pins)
+
         if ns.RedrawQuestie then ns.RedrawQuestie() end
     elseif group == "waypoints" and key == "shown" then
         if ns.RedrawWaypoints then ns.RedrawWaypoints() end
@@ -1769,241 +952,8 @@ function ns.OnSettingChanged(group, key)
     if group == "clock" and ns.UpdateClock then ns.UpdateClock() end
     if group == "softEdges" and ns.UpdateSoftEdges then ns.UpdateSoftEdges() end
     if group == "mapHour" and ns.UpdateMapHour then ns.UpdateMapHour() end
+    if group == "night" and ns.NightSettingChanged then pcall(ns.NightSettingChanged, key) end
     if ns.RefreshControls then ns.RefreshControls() end
-end
-
--- Quests ------------------------------------------------------------------
-
--- Quest givers, turn-ins and objective spots on this map, from QuestieDB
--- (QuestData.lua), only the layers that are switched on
--- the zones on a continent and where each sits on it: { mapID, left, right,
--- top, bottom } (0..1 of the continent), cached
-local zoneRects = {}
-local function ZonesOn(mapID)
-    local list = zoneRects[mapID]
-    if list then return list end
-    list = {}
-    local T = Enum and Enum.UIMapType
-    if T and C_Map.GetMapChildrenInfo and C_Map.GetMapRectOnMap then
-        local ok, children = pcall(C_Map.GetMapChildrenInfo, mapID, T.Zone)
-        for _, info in ipairs(ok and children or {}) do
-            local ok2, l, r, t, b = pcall(C_Map.GetMapRectOnMap, info.mapID, mapID)
-            if ok2 and l and r > l and b > t then list[#list + 1] = { info.mapID, l, r, t, b } end
-        end
-    end
-    zoneRects[mapID] = list
-    return list
-end
-
-local function IsContinent(mapID)
-    local info = C_Map.GetMapInfo(mapID)
-    return info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Continent or false
-end
-
--- On a continent you browse to (Browse.lua): every zone's quest givers, moved
--- to where the zone sits on it (browse.continentGivers). Turn-ins and spots
--- stay on the zone maps, and so do low-level (grey) givers: with them Kalimdor had 1156
--- pins and the game stopped our scripts. Zones not built yet are built for at most
--- GIVERS_BUDGET ms a frame (all at once was a 50 ms hitch on Kalimdor's first open): returns
--- out, or true as its second answer while some are still to come, and nothing is drawn yet.
-local GIVERS_BUDGET = 5
-local function ContinentGivers(mapID, out)
-    if not (ns.db.browse.continentGivers and ns.IsShown("questie")) then return out end
-    local t0 = debugprofilestop()
-    for _, z in ipairs(ZonesOn(mapID)) do
-        if ns.QuestIconsKept and not ns.QuestIconsKept(z[1]) then
-            if debugprofilestop() - t0 > GIVERS_BUDGET then return out, true end
-            ns.QuestIcons(z[1])
-        end
-    end
-    for _, z in ipairs(ZonesOn(mapID)) do
-        local id, l, r, t, b = z[1], z[2], z[3], z[4], z[5]
-        for _, icon in ipairs(ns.QuestIcons(id)) do
-            if icon.group == "questie" and not icon.trivial then
-                local c = {}
-                for k, v in pairs(icon) do c[k] = v end
-                c.x = (l + icon.x / 100 * (r - l)) * 100
-                c.y = (t + icon.y / 100 * (b - t)) * 100
-                out[#out + 1] = c
-            end
-        end
-    end
-    return out
-end
-
--- the quest pins shown on a zone (Cave.lua: the zone's pins in a minimap-style cave)
-function ns.QuestIconsShown(mapID, inCave)
-    local out = {}
-    if not ns.QuestIcons then return out end
-    for _, icon in ipairs(ns.QuestIcons(mapID)) do
-        if (PinsShown(icon.group, true) or (inCave and GroundInCave(icon.group))) and not icon.thinned then
-            out[#out + 1] = icon
-        end
-    end
-    return out
-end
-
--- A cave's own map (OpenMap's caves, ns.MapCaves: Jangolode Mine...): the quest data is the
--- zone's, so its pins inside the cave, moved to where the cave lies on the zone
-local function CaveIcons(mapID, out)
-    if not (ns.MapCaves and ns.MapCaves[mapID] and C_Map.GetMapRectOnMap and Enum and Enum.UIMapType) then return end
-    local zone = MapUtil and MapUtil.GetMapParentInfo and MapUtil.GetMapParentInfo(mapID, Enum.UIMapType.Zone, true)
-    if not zone then return end
-    local ok, l, r, t, b = pcall(C_Map.GetMapRectOnMap, mapID, zone.mapID)
-    if not (ok and l and r > l and b > t) then return end
-    -- (objective spots only of the quests the log files under the cave's name, when it files
-    -- any there: the ones above ground over the cave stay off it; the user, 2026-11-03)
-    local only = ns.QuestsUnder and ns.QuestsUnder(ns.MapCaves[mapID][1])
-    for _, icon in ipairs(ns.QuestIconsShown(zone.mapID, true)) do
-        local x, y = (icon.x / 100 - l) / (r - l), (icon.y / 100 - t) / (b - t)
-        if x >= 0 and x <= 1 and y >= 0 and y <= 1 and not (only and icon.group == "spots" and not only[icon.id]) then
-            local c = {}
-            for k, v in pairs(icon) do c[k] = v end
-            c.x, c.y = x * 100, y * 100
-            out[#out + 1] = c
-        end
-    end
-    return out
-end
-
-local function GetQuestieIcons(mapID)
-    local out = {}
-    if not ns.QuestIcons then return out end
-    if IsContinent(mapID) then return ContinentGivers(mapID, out) end
-    if CaveIcons(mapID, out) then return out end
-    return ns.QuestIconsShown(mapID)
-end
-
-BFIQuestieProviderMixin = CreateFromMixins(MapCanvasDataProviderMixin)
-
-function BFIQuestieProviderMixin:RemoveAllData()
-    local map = self:GetMap()
-    pcall(map.RemoveAllPinsByTemplate, map, "BFIQuestiePinTemplate")
-end
-
--- Blizzard-initiated refreshes only mark our pins as stale;
--- the ticker in SetupQuestie does the actual drawing.
-function BFIQuestieProviderMixin:RefreshAllData()
-    self:RemoveAllData()
-    self.dirty = true
-end
-
-function BFIQuestieProviderMixin:OnMapChanged()
-    self:RefreshAllData()
-end
-
-local function DrawPins(provider)
-    local map = provider:GetMap()
-    if not provider.ready or not map:IsShown() then
-        provider.dirty = true
-        return
-    end
-    local mapID = map:GetMapID()
-    if not mapID then return end
-
-    local t0 = debugprofilestop()  -- (the pieces timed for /bfi check's frame cost)
-    local icons, more = GetQuestieIcons(mapID)
-    provider.more = more   -- (the ticker comes back next frame)
-    ns.CostAdd("Pins icons", t0)
-    if more then return end   -- (one draw once all are built, not every pin again each frame)
-    t0 = debugprofilestop()
-    provider:RemoveAllData()
-    ns.CostAdd("Pins remove", t0)
-    t0 = debugprofilestop()
-
-    -- hidden groups are already filtered out in GetQuestieIcons
-    local okCount, failCount, firstErr, firstName = 0, 0, nil, nil
-    for _, icon in ipairs(icons) do
-        local ok, err = pcall(map.AcquirePin, map, "BFIQuestiePinTemplate", icon)
-        if ok then
-            okCount = okCount + 1
-        else
-            failCount = failCount + 1
-            if not firstErr then
-                firstErr = err
-                firstName = tostring(icon.name) .. " (quest " .. tostring(icon.id) .. ")"
-            end
-        end
-    end
-    ns.CostAdd("Pins acquire " .. (okCount >= 100 and "100+" or okCount >= 30 and "30-99" or "<30"), t0)
-    -- (a quest hovered in the tracker: its new spots glow too)
-    if ns.TrackerRefreshGlow then ns.TrackerRefreshGlow() end
-
-    if failCount > 0 then
-        provider.dirty = true
-        provider.failStreak = (provider.failStreak or 0) + 1
-        -- a single early failure is retried automatically; only report repeated ones
-        if provider.failStreak == 3 then
-            Log(string.format("Pins keep failing: %d ok, %d failed (map %s). First: %s -> %s",
-                okCount, failCount, tostring(mapID), firstName, tostring(firstErr)))
-        end
-    else
-        provider.failStreak = 0
-    end
-end
-
-local function SetupQuestie(map)
-    local ticker, elapsed, lastSig = ns.TimedFrame("Pins tick"), 0, nil
-    local lastLook
-    local provider
-
-    if not (ns.QuestSource and ns.QuestSource()) then
-        Log("No quest data (Waymark's or QuestieDB): no quest givers, turn-ins or objective spots")
-    else
-        provider = CreateFromMixins(BFIQuestieProviderMixin)
-        local ok, err = pcall(map.AddDataProvider, map, provider)
-        if not ok then
-            Log("Quest provider failed:", err)
-            provider = nil
-        else
-            -- lets the options force a redraw on the next frame
-            function ns.RedrawQuestie()
-                if ns.BumpQuests then ns.BumpQuests() end
-                provider.dirty = true
-                elapsed = 1
-            end
-        end
-    end
-
-    -- also drives ApplyGroups, so it runs even without QuestieDB
-    ticker:SetScript("OnUpdate", function(_, dt)
-        elapsed = elapsed + dt
-        if elapsed < (provider and provider.more and 0 or 1) or not map:IsVisible() then return end
-        elapsed = 0
-
-        if provider then
-            provider.ready = true
-            local mapID = map:GetMapID()
-            if mapID then
-                -- (a Questie theme changed: the spots follow it, no reload)
-                local look = ns.QuestieLookSig()
-                if lastLook and look ~= lastLook then ns.RedrawQuestie() end
-                lastLook = look
-                -- QuestData's version changes with the quest log, level, skills...
-                -- (player level too, so difficulty colors follow level-ups)
-                local sig = table.concat({ mapID, UnitLevel("player"), ns.QuestVersion() }, ":")
-                if provider.dirty or provider.more then
-                    provider.dirty, provider.more = false, false
-                    lastSig = nil
-                end
-                if sig ~= lastSig then
-                    lastSig = sig
-                    local t0 = debugprofilestop()
-                    local ok2, err2 = pcall(DrawPins, provider)
-                    ns.CostAdd("Pins draw", t0)
-                    if not ok2 then Log("Quest pin draw error:", err2) end
-                end
-            end
-        end
-
-        local t0 = debugprofilestop()
-        local ok3, err3 = pcall(ns.ApplyGroups)
-        ns.CostAdd("Pins groups", t0)
-        if not ok3 and not ns.groupErrorShown then
-            ns.groupErrorShown = true
-            Log("visibility error:", err3)
-        end
-    end)
 end
 
 -- Frame levels ----------------------------------------------------------
@@ -2035,7 +985,11 @@ local function SetupFrameLevels(map)
         Add("PIN_FRAME_LEVEL_BFI_RARES")    -- RareScanner, above spots
         Add("PIN_FRAME_LEVEL_BFI_DUNGEONS") -- dungeon entrances
         Add("PIN_FRAME_LEVEL_BFI_LEARNED")  -- quest givers we learned, with QuestieDB's
-        Add("PIN_FRAME_LEVEL_BFI_QUESTIE")
+        -- (the givers' "!" one level under the turn-ins' "?": at one spot the hand-in lies on top. They shared a
+        -- level, so which pin lay over the other was chance. The user, 8 Dec: "\"?\" completed quests are being put
+        -- behind \"!\" available ones")
+        Add("PIN_FRAME_LEVEL_BFI_GIVERS")
+        Add("PIN_FRAME_LEVEL_BFI_QUESTIE")  -- turn-ins, search finds, your waypoint
         -- (pins made before this keep their old level until told)
         if map.ReapplyPinFrameLevels then
             for _, level in ipairs({ under, "PIN_FRAME_LEVEL_BATTLEFIELD_FLAG", "PIN_FRAME_LEVEL_GROUP_MEMBER",
@@ -2069,7 +1023,7 @@ local function Debug()
     if ns.DetailInfo then Log(ns.DetailInfo()) end
 
     local groups = {}
-    EachPin(map, function(pin, key)
+    B.EachPin(map, function(pin, key)
         local g = groups[key]
         if not g then
             g = { n = 0, min = math.huge, max = 0, alpha = pin:GetEffectiveAlpha() }
@@ -2097,6 +1051,8 @@ end
 
 -- Setup -----------------------------------------------------------------
 
+B.Debug = Debug  -- (Commands.lua)
+
 local function Setup()
     local map = BattlefieldMapFrame
     if not map or map.WaymarkDone then return end
@@ -2106,16 +1062,16 @@ local function Setup()
 
     SetupFrameLevels(map)
     if ns.GuardMapWheel then ns.GuardMapWheel(map) end  -- (first: before the wheel hooks)
-    SetupResize(map)
+    B.SetupResize(map)
     -- (Forever only: the game's other providers wait out fights, and quest objectives and areas
     -- are drawn; on Era the game's quest providers failed half set up, chat spam every login)
     if ns.FOREVER then
-        GamePinsWait(map)
+        B.GamePinsWait(map)
         -- (the game's quest objectives and areas, drawn by Waymark: QuestPOI.lua says why)
-        if ns.SetupQuestPOI then ns.SetupQuestPOI(map, AddProvider) end
+        if ns.SetupQuestPOI then ns.SetupQuestPOI(map, B.AddProvider) end
     end
-    CorpseFollows(map)
-    SetupQuestie(map)
+    B.CorpseFollows(map)
+    B.SetupQuestie(map)
     if ns.SetupQuestGround then ns.SetupQuestGround(map) end
     if ns.SetupWilds then ns.SetupWilds(map) end
     if ns.SetupWaypoints then ns.SetupWaypoints(map) end
@@ -2201,7 +1157,7 @@ local function Setup()
         local queued
         local function QuietPins()
             queued = nil
-            pcall(EachPin, map, QuietPin)
+            pcall(B.EachPin, map, QuietPin)
         end
         hooksecurefunc(map, "AcquirePin", function()
             if not queued then
@@ -2346,200 +1302,3 @@ f:SetScript("OnEvent", function(_, event, name, isReload)
         Setup()
     end
 end)
-
--- commands for development only: in a release (no DevBar.lua, so no ns.DevCommands) a player gets the
--- usage line, as for a word we don't know. debug and check stay: they help with bug reports.
-local DEV_SLASH = {}
-for _, c in ipairs({ "bar", "bosses list", "bosses place", "buttons", "cave", "controls", "cut", "devart", "forevermap",
-    "layers", "notes me", "notes ship", "notes shots", "probe", "questart", "questprobe", "shapes", "tour", "town",
-    "watch", "where rec", "fillwatch", "padcheck", "blocktest", "marktest", "under" }) do DEV_SLASH[c] = true end
-local function DevOnly(msg)
-    return not ns.DevCommands and (DEV_SLASH[msg] or msg:match("^tour ") or msg:match("^quest%s")) and true or false
-end
-SLASH_BFI1, SLASH_BFI2 = "/waymark", "/bfi"
-SlashCmdList.BFI = function(msg)
-    if ns.standBy then print(ns.standByMsg) return end
-    msg = strtrim(msg or "")
-    -- (Report.lua: with the controller UI on, the game clears the chat box's controller focus
-    -- right after any addon's command, as that addon; the first word only, nothing a player wrote)
-    if ns.Note then ns.Note("typed /waymark " .. (msg:match("^%a+") or "")) end
-    if DevOnly(msg) then msg = "?" end
-    if msg == "debug" then
-        Debug()
-        return
-    end
-    -- the last blocked action's report, to copy into a CurseForge comment (Report.lua)
-    if msg == "report" then
-        if ns.ShowReport then ns.ShowReport() end
-        return
-    end
-    -- (dev commands: the map scale by number, turned words' size; DevCommands.lua, not shipped)
-    if ns.DevSlash and ns.DevSlash(msg) then return end
-    -- a trace of who gets each click (Controls.lua)
-    if msg == "controls" then
-        if ns.ToggleControlsTrace then ns.ToggleControlsTrace() end
-        return
-    end
-    if msg == "where rec" then
-        if ns.DungeonWhereRecord then ns.DungeonWhereRecord() end
-        return
-    end
-    if msg == "probe" then
-        if ns.Probe then ns.Probe() end
-        return
-    end
-    -- every command as a button on a bar (DevBar.lua)
-    if msg == "bar" then
-        if ns.ToggleDevBar then ns.ToggleDevBar() end
-        return
-    end
-    -- drawing on the map (Ink.lua)
-    if msg == "ink" then
-        if ns.ToggleInkBar then ns.ToggleInkBar() end
-        return
-    end
-    -- the found notes, the wanderer's dungeon notebook (Notebook.lua)
-    -- the generated "watch for" lines of a dungeon, to write from (DungeonWatch.lua)
-    if msg == "fillwatch" then
-        if ns.ZoneArtTrace then ns.ZoneArtTrace() end
-        return
-    end
-    if msg == "watch" then
-        if ns.ToggleDungeonWatchList then ns.ToggleDungeonWatchList() end
-        return
-    end
-    if msg == "notes" then
-        if ns.ToggleNotebook then ns.ToggleNotebook() end
-        return
-    end
-    if msg == "notes shots" then  -- (dev: every page, a screenshot each)
-        if ns.NotebookShots then ns.NotebookShots() end
-        return
-    end
-    if msg == "notes ship" then  -- (dev: the book as the release has it, unfinished pages locked)
-        if ns.NotebookShipView then ns.NotebookShipView() end
-        return
-    end
-    if msg == "notes me" then  -- (dev: writing as a player would)
-        if ns.BOOK_AUTHOR and ns.NotebookAsPlayer then ns.NotebookAsPlayer() end
-        return
-    end
-    if msg == "notes write" then
-        if ns.NotebookWrite then ns.NotebookWrite() end
-        return
-    end
-    -- dev: hand-adjusting clear view's outlines (CutEdit.lua)
-    if msg == "cut" then
-        if ns.ToggleCutEdit then ns.ToggleCutEdit() end
-        return
-    end
-    -- what's been learned as you play, in its window (LearnedWindow.lua)
-    if msg == "learned" then
-        if ns.ToggleLearnedWindow then ns.ToggleLearnedWindow() end
-        return
-    end
-    -- placing boss spots on Blizzard's dungeon maps (Dungeon.lua)
-    if msg == "bosses place" then
-        if ns.ToggleBossPlacing then ns.ToggleBossPlacing() end
-        return
-    end
-    if msg == "bosses list" then
-        if ns.ToggleDevBossList then ns.ToggleDevBossList() end
-        return
-    end
-    if msg == "questprobe" then
-        if ns.QuestProbe then ns.QuestProbe() end
-        return
-    end
-    if msg == "questart" then
-        if ns.QuestArtProbe then ns.QuestArtProbe() end
-        return
-    end
-    -- quests hidden with Shift-click back on the map
-    if msg == "unhide" then
-        local n = ns.HiddenQuestCount and ns.HiddenQuestCount() or 0
-        if ns.UnhideQuests then ns.UnhideQuests() end
-        Log(n .. " hidden quest(s) shown again")
-        return
-    end
-    -- /bfi quest 123: whether that quest shows as available, and why not
-    local questID = tonumber(msg:match("^quest%s+(%d+)$") or "")
-    if questID then
-        Log(ns.ExplainQuest and ns.ExplainQuest(questID) or "no quest data")
-        return
-    end
-    if msg == "check" or msg == "check noreload" then
-        if ns.RunCheck then ns.RunCheck(msg == "check noreload") end
-        return
-    end
-    if msg == "tour" or msg:match("^tour ") then
-        if ns.RunTour then ns.RunTour(msg:sub(6)) end
-        return
-    end
-    if msg == "layers" then
-        local map = BattlefieldMapFrame
-        if not map then Log("the map isn't loaded yet") return end
-        local explore, top, bottom = ns.CanvasLevels(map)
-        Log(string.format("canvas %d; explored art %s; pins %s to %d; our art level %d",
-            map:GetCanvas():GetFrameLevel(), tostring(explore), tostring(bottom), top, ns.ArtLevel(map, 0)))
-        if ns.ExploreInfo then Log(ns.ExploreInfo()) end
-        if ns.DetailInfo then Log(ns.DetailInfo()) end
-        return
-    end
-    if msg == "buttons" then
-        for line in (ns.ToggleInfo and ns.ToggleInfo() or "not set up"):gmatch("[^\n]+") do Log(line) end
-        return
-    end
-    if msg == "town" then
-        if ns.TownProbe then ns.TownProbe() end
-        return
-    end
-    if msg == "cave" then
-        if ns.CaveProbe then ns.CaveProbe() end
-        return
-    end
-    -- testing: Forever's art from Waymark_DevArt, or the substitutes an
-    -- Era-only player gets (Art.lua); the art is set as frames are made, so reload
-    -- (docked: our map under the minimap's live dots, or the old way. No settings row since 2026-11-16; kept
-    -- as a way out for a player whose minimap misbehaves after a game patch. Ships.)
-    if msg == "blips" then
-        local d = ns.db.dock
-        d.ourGround = not d.ourGround
-        d.blipsOff = not d.ourGround or nil   -- (off by this command stays off over a reload)
-        ns.OnSettingChanged("dock", "ourGround")
-        Log(d.ourGround and "docked: Waymark's map under the minimap's dots (as it ships)"
-            or "docked: the game's own minimap picture up close; no dots on Waymark's map further out. /waymark blips again to go back")
-        return
-    end
-    if msg == "devart" then
-        if ns.FOREVER then Log("Forever has its own art: nothing to switch") return end
-        WaymarkDB.devArtOff = not WaymarkDB.devArtOff or nil
-        Log(WaymarkDB.devArtOff and "dev art off: substitutes, as an Era-only player sees it; reloading"
-            or "dev art on (if Waymark_DevArt is installed); reloading")
-        ReloadUI()
-        return
-    end
-    -- testing: Forever's maps on Classic Era (Client.lua ns.MapEdition; tools\forever_map.py)
-    if msg == "forevermap" then
-        if ns.FOREVER then Log("Forever draws its own maps: nothing to switch") return end
-        if type(WaymarkForeverMap) ~= "table" then
-            Log("Waymark_ForeverMap isn't loaded: run tools\\forever_map.py, enable it, restart the game")
-            return
-        end
-        WaymarkDB.foreverMap = not WaymarkDB.foreverMap or nil
-        Log(WaymarkDB.foreverMap and "Forever's maps on: masks, outlines and continent work are Forever's; reloading"
-            or "Forever's maps off: Classic Era's own; reloading")
-        ReloadUI()
-        return
-    end
-    -- the zones' outlines on each continent, for tools\zone_shapes.py (ZoneArt.lua)
-    if msg == "shapes" then
-        if ns.SampleZoneShapes then ns.SampleZoneShapes() end
-        return
-    end
-    if msg == "" or msg == "options" then
-        ns.ToggleOptions()
-    else
-        Log(ns.ToggleDevBar and "usage: /waymark (options), /waymark bar (all commands as buttons)" or "usage: /waymark (options)")
-    end
-end

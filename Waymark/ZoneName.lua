@@ -447,6 +447,10 @@ function ns.SetupZoneName(map)
     end)
     header:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        -- (locked: said, with how to undo it, as on the docked square's rim, 2026-11-26)
+        if ns.db.mapFrame.locked then
+            GameTooltip:AddLine("Locked in place: right-click, then unlock the map", 1, 1, 1, true)
+        end
         ns.Hints({ not ns.db.mapFrame.locked and { "Drag", "move the map" } or nil, { "Right-click", "the map's menu" },
                    Away() and { "Middle-click", "back to " .. (ns.HomeMapName and ns.HomeMapName() or "your map") } or nil })
         GameTooltip:Show()

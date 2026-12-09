@@ -1,14 +1,14 @@
 ## Interface: 16001
 ## Title: Waymark
 ## Notes: Quests, townsfolk, rares, zoom and more for the Battlefield Map
-## Version: 1.3.3
+## Version: 1.4.0
 ## X-Edition: Forever
 ## IconTexture: Interface\AddOns\Waymark\Media\Icon
 ## AddonCompartmentFunc: Waymark_CompartmentClick
 ## AddonCompartmentFuncOnEnter: Waymark_CompartmentEnter
 ## AddonCompartmentFuncOnLeave: Waymark_CompartmentLeave
 ## X-License: MIT
-## SavedVariables: WaymarkDB, WaymarkQuestDB
+## SavedVariables: WaymarkDB, WaymarkQuestDB, WaymarkNodesDB
 ## SavedVariablesPerCharacter: WaymarkCharDB
 ## OptionalDeps: BattlefieldInfo, QuestieDB, Questie, RareScanner, TomTom, GatherMate2, SharedMedia
 
@@ -41,6 +41,13 @@ Data\WorldQuests.lua
 Data\ForeverQuests.lua
 Data\ForeverSwept.lua
 Data\ForeverATT.lua
+Data\ForeverGivers.lua
+Data\ForeverObjectives.lua
+Data\ForeverTurnIns.lua
+Data\ForeverAgreed.lua
+Data\ForeverWowhead.lua
+Data\ForeverWowheadPages.lua
+Data\ForeverBreadcrumbs.lua
 Data\VendorStock.lua
 Data\InkGlyphs.lua
 Data\InkScenes.lua
@@ -81,9 +88,17 @@ VendorList.lua
 LearnedWindow.lua
 BattlefieldInfo.lua
 Defaults.lua
+MapPins.lua
+MapSize.lua
+QuestieOnMap.lua
+Commands.lua
 Town.lua
 Profiles.lua
 Options.lua
+OptionsStart.lua
+OptionsLook.lua
+OptionsQuests.lua
+OptionsMore.lua
 Welcome.lua
 Bridge.lua
 Keys.lua
@@ -109,10 +124,12 @@ Explore.lua
 Ink.lua
 BookOwn.lua
 Notebook.lua
+NotebookKept.lua
 Camps.lua
 Dangers.lua
 DungeonObjects.lua
 DungeonWhere.lua
+DungeonMaps.lua
 ZoneArt.lua
 Style.lua
 ZoneName.lua
@@ -136,6 +153,14 @@ Data\PencilCover.lua
 Data\PencilHeights.lua
 PencilWalk.lua
 Pencil.lua
+Data\NightLights.lua
+Data\NightSky.lua
+Data\NightGround.lua
+Data\NightHouses.lua
+Night.lua
+NightLamp.lua
+Data\CampLights.lua
+CampLight.lua
 Data\Landmarks.lua
 Places.lua
 Data\AsToldLabels.lua
@@ -145,10 +170,45 @@ AsToldRead.lua
 AsTold.lua
 AsToldPanel.lua
 Data\QuestWords.lua
+Data\ForeverWowheadWords.lua
 QuestWords.lua
 Search.lua
 Search.xml
 WorldLog.lua
 WorldPanel.lua
 WorldAlone.lua
-BeforeYouGo.lua
+AsToldMore.lua
+QuestPage.lua
+Remarks.lua
+DoneLine.lua
+OneLog.lua
+OneDungeons.lua
+DungeonPanel.lua
+Data\PaintedNameArt.lua
+Data\PaintedNameFeet.lua
+Data\PaintedSigns.lua
+Data\HandNames.lua
+Data\HandNamesHis.lua
+Data\HandNamesLay.lua
+Data\HandNamesQuiet.lua
+Data\KalamLetters.lua
+Data\SetNames.lua
+Data\ToldStrokes.lua
+Data\HatchClumps.lua
+Data\HatchGround.lua
+Data\NameGlow.lua
+PaintedNames.lua
+ToldWay.lua
+ToldTell.lua
+QuestMarks.lua
+QuestMarkPen.lua
+QuestMarkLayers.lua
+ToldTickRow.lua
+ZoneFrames.lua
+Data\PaintedHouses.lua
+Data\ToldLand.lua
+Data\SightCover.lua
+Data\SightFog.lua
+Data\SightSolid.lua
+Data\SightFarTowers.lua
+SightLand.lua

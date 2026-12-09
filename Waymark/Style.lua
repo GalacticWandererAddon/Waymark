@@ -63,14 +63,54 @@ end
 
 -- Borders kept at that level while the map is open (ours, the Lab's frame sets): the levels can move
 -- with no word to us, so a look twice a second, and a level set only when it's wrong.
+-- And never in a lower strata than the scroll area (the art): docked, the map goes under the minimap and its
+-- frame's parts are put back to the strata they had when that began (Dock.lua DockMapUnder); after docking and
+-- undocking our corners could be left a strata below the art, the level alone no help (the user, 2026-11-26:
+-- "the frames cornerpieces are hidden under the mapart when docking/undocking"). Only our own frames are moved.
+local STRATA_N = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+-- The frames inside a kept one too (the frame set's corners lie on a frame inside the border, FrameSets.lua
+-- ns.LabFrame): a change of strata leaves them in a muddle (Dock.lua LowerMap), and only the border itself
+-- was held, so the corners could stay under the art until something raised the map: a click on its header
+-- put them back (the user, 2026-11-27: "undocking, or just clicking docked map STILL sometimes puts mapart
+-- over my border corners. Leftclick on header brings header/border back on top").
+local function HoldInside(f)
+    local s, l = STRATA_N[f:GetFrameStrata()] or 0, f:GetFrameLevel()
+    local changed = false
+    for _, c in ipairs({ f:GetChildren() }) do
+        if (STRATA_N[c:GetFrameStrata()] or 0) < s then c:SetFrameStrata(f:GetFrameStrata()) changed = true end
+        if c:GetFrameLevel() <= l then c:SetFrameLevel(l + 1) changed = true end
+        if HoldInside(c) then changed = true end
+    end
+    return changed
+end
+-- (28 and 29 Nov, taken out the same evening: the map raised, then our border frames moved out of their strata and back,
+-- after a strata change or whenever the hold below put a level back, so the art's stale draw order would sort again.
+-- The raise put the map over the world map's bar; the strata move ran on every drag by the header, which raises the
+-- map, and with it the whole picture and its pins went missing till a /reload (the user, 29 Nov: "clicking header
+-- hides the mapart now", "Why would this start happening now suddenly?"). The corners under the art are open again.)
+local noPlace = false
 local kept = {}
 function ns.KeepBorderLevel(f) kept[f] = true end
 local function HoldBorderLevels(map)
     local want = ns.MapBorderLevel(map)
+    local sc = map.ScrollContainer
+    local art = sc and sc:GetFrameStrata()
+    local changed = false
     for f in pairs(kept) do
-        if f:IsShown() and f:GetFrameLevel() ~= want then f:SetFrameLevel(want) end
+        if f:IsShown() then
+            if art and (STRATA_N[f:GetFrameStrata()] or 0) < (STRATA_N[art] or 0) then f:SetFrameStrata(art) changed = true end
+            if f:GetFrameLevel() ~= want then f:SetFrameLevel(want) changed = true end
+            if HoldInside(f) then changed = true end
+        end
     end
+    -- (the dev copy's dock record: the map shown with no place on the screen, as the user's check of 28 Nov saw it
+    -- when the docked map "closed on its own": Dock.lua ns.DockLog)
+    local placed = map:GetLeft() ~= nil
+    if not placed and map:IsShown() and not noPlace and ns.DockLog then ns.DockLog("shown with no place on the screen") end
+    noPlace = not placed
 end
+ns.HoldBorderLevels = function() local map = BattlefieldMapFrame; if map then HoldBorderLevels(map) end end
+ns.ResortBorders = ns.HoldBorderLevels   -- (Dock.lua's undocking: the hold, at once)
 
 -- the game's own border art (not its close button)
 local function ShowGameBorder(map, show)

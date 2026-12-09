@@ -1,7 +1,7 @@
 local _, ns = ...
 
 -- The world map of our own, level 3 of the user's plan (2026-11-19: "Build level 3. Our world map."): what the
--- log KNOWS. No frames here; Lab\WorldPanel.lua draws it, Lab\BeforeYouGo.lua speaks at the flight master.
+-- log KNOWS. No frames here; WorldPanel.lua draws it, Lab\BeforeYouGo.lua speaks at the flight master.
 -- The full notes for whoever polishes this: mockups\world-map-level3-notes.md. The ideas: mockups\quest-log-ideas.html,
 -- reports\2026-11-18 The quest log, idea hunt.md, and the user's picks quoted in the notes.
 --
@@ -14,7 +14,7 @@ local _, ns = ...
 --   W.Tally(map)        done and all of a zone's quests that are yours to do (the completionist's x of y)
 --   W.DoneHere(map)     what you did there; W.People(map) who you worked for there
 --   W.Search(text, book) your log, what you were told, and (only when asked) the whole book of quests
---   W.WhyNot(id)        what stands between you and a quest you do not hold, in sentences
+--   W.WhyNot(id, named) what stands between you and a quest you do not hold, in sentences
 --   W.Counts()          per zone: held, ready, loose (for the little world)
 -- What it writes down as you play (WaymarkCharDB.worldLog, per character; small, on events):
 --   taken[id] = time    when a quest was taken (the dust on old quests)
@@ -135,6 +135,20 @@ function W.TypeOf(id)
     local row = Row(id)
     return row and row[22] or nil
 end
+-- the one side that may take a quest, "Alliance" or "Horde"; nil for both, or none known. By its race mask: any of a
+-- side's races and none of the other's (a Night Elf's first quests are the Alliance's too). The user, 6 Dec, of
+-- Deadliest Catch (89015 the Alliance's, 91611 the Horde's): "nothing to say which side it belongs to. Needs to be
+-- marked horde/alliance."
+function W.SideOf(id)
+    local mask = tonumber(P().Info(id).requiredRaces) or 0
+    if mask <= 0 then return nil end
+    local function Has(bit) return math.floor(mask / bit) % 2 == 1 end
+    local a = Has(1) or Has(4) or Has(8) or Has(64) or Has(2 ^ 32)
+    local h = Has(2) or Has(16) or Has(32) or Has(128) or Has(2 ^ 33)
+    if a and not h then return "Alliance" end
+    if h and not a then return "Horde" end
+    return nil
+end
 
 -- where a quest is to be done now (its open objectives, else who takes it): moves as you go
 function W.ZoneOf(id)
@@ -171,7 +185,8 @@ W.Index = Index
 -- The log -------------------------------------------------------------------------------
 
 local function Title(id)
-    local t = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    local t = QL and QL.GetTitleForQuestID and QL.GetTitleForQuestID(id)
     if t and t ~= "" then return t end
     return ns.QuestNameOf and ns.QuestNameOf(id) or ("Quest " .. id)
 end
@@ -179,7 +194,8 @@ W.Title = Title
 
 -- "5/8", "1 of 3", or nil: how far along a quest is
 local function Progress(id)
-    local ok, objs = pcall(function() return C_QuestLog.GetQuestObjectives(id) end)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    local ok, objs = pcall(function() return QL.GetQuestObjectives(id) end)
     if not (ok and objs and #objs > 0) then return nil, 0, 0 end
     local done, short, most = 0, 0, 0
     for _, o in ipairs(objs) do
@@ -207,6 +223,13 @@ function W.Days(id)
     return t and math.max(0, (time() - t) / 86400) or nil
 end
 
+-- a quest's dungeon (OneDungeons.lua's W.DungeonOfQuest), nil without it or for any other quest
+function W.DungeonQuestOf(id)
+    if not W.DungeonOfQuest then return nil end
+    local ok, inst = pcall(W.DungeonOfQuest, id)
+    return ok and type(inst) == "number" and inst or nil
+end
+
 function W.Held()
     return Cached("held", function()
         local out = {}
@@ -217,7 +240,9 @@ function W.Held()
             local progress, short, most = Progress(id)
             out[#out + 1] = { id = id, name = Title(id), level = level, complete = e.complete and true or false,
                               map = W.ZoneOf(id), progress = progress, short = short, most = most, days = W.Days(id),
-                              grey = me - level > green, greyNext = me - level == green }
+                              grey = me - level > green, greyNext = me - level == green,
+                              -- (a dungeon's own quest: that dungeon, OneDungeons.lua; the log files it there)
+                              dungeon = W.DungeonQuestOf(id) }
         end
         table.sort(out, function(a, b) return a.name < b.name end)
         return out
@@ -228,24 +253,79 @@ function W.IsHeld(id) return P().Log()[id] ~= nil end
 
 -- A zone's quests as the log lists them. The tracker's own rule (Tracker.lua): under the place each quest
 -- happens, the nearest place first. Here: the place of a quest's first open spot on this map.
+-- (the Lab's quest marks, Lab/ToldStroke.lua's blend, and only with it on: a quest is filed under the named area that
+-- holds MOST of its open spots, not its first spot's. Thunderbrew's first Hops spawn lies by Moonbrook and its other
+-- 129 on the farms: the user, 30 Nov, of the map's tick, "Hops is a tick under [M]oonbrook. For some reason". A spot in
+-- that area is returned; up to 60 spots a quest are asked their area)
+local function MainSpot(map, q)
+    local first = q.parts[1] and q.parts[1].points[1]
+    if not (first and ns.AreaNameAt) then return first end
+    local n = 0
+    for _, part in ipairs(q.parts) do n = n + #part.points end
+    if n <= 1 then return first end
+    local step = math.max(1, math.floor(n / 60))
+    local count, at, i, seen = {}, {}, 0, 0
+    for _, part in ipairs(q.parts) do
+        for _, p in ipairs(part.points) do
+            i = i + 1
+            if i % step == 0 then
+                seen = seen + 1
+                local a = ns.AreaNameAt(map, p[1], p[2])
+                if a then
+                    count[a] = (count[a] or 0) + 1
+                    at[a] = at[a] or p
+                end
+            end
+        end
+    end
+    local best
+    for a, c in pairs(count) do
+        if not best or c > count[best] or (c == count[best] and a < best) then best = a end
+    end
+    -- (second: the share of its spots that lie in that area, of those looked at: W.Groups' place rule)
+    return best and at[best] or first, best and seen > 0 and count[best] / seen or 0
+end
+-- A QUEST BELONGS TO A PLACE only when a clear share of its spots lies there; one spread over the zone is filed under
+-- the zone's own name (g.zone), and the Lab's quest marks hang its tick under the map's title (Lab/ToldStroke.lua).
+-- The user's idea, 30 Nov, with ticks drawn by hand under the world map's "Westfall": "Matches my idea for it"; 1 Dec:
+-- "yes no doubt, do it. Place the ticks top left under the title". Only with the Lab's quest marks on (`most`).
+-- (Measured on eleven real Westfall quests: at a half, six are the zone's; at a third, three.)
+function W.PlaceShare()
+    -- (Quest marks' own answer once it has left the Lab, ns.ToldShare; till then its Lab table, where the Lab is)
+    local share = ns.ToldShare and ns.ToldShare()
+    if share == nil then
+        local c = ns.LabCfg and ns.LabCfg("toldmap", {}) or nil
+        share = c and c.blendShare
+    end
+    return math.max(0, math.min(1, (tonumber(share) or 50) / 100))
+end
+local function ZoneName(map)
+    local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+    return info and info.name or nil
+end
 function W.Groups(map)
-    return Cached("groups" .. tostring(map) .. W.Cfg().sort, function()
+    local most = ns.ToldBlendOn and ns.ToldBlendOn() or false
+    local need = most and W.PlaceShare() or 0
+    return Cached("groups" .. tostring(map) .. W.Cfg().sort .. (most and ("most" .. need) or ""), function()
         local out = { ready = {}, groups = {}, count = 0 }
-        local spot = {}
+        local spot, share = {}, {}
         local ok, ground = pcall(ns.QuestGround, map)
         for _, q in ipairs(ok and ground or {}) do
-            local pt = q.parts[1] and q.parts[1].points[1]
+            local pt
+            if most then pt, share[q.id] = MainSpot(map, q) else pt = q.parts[1] and q.parts[1].points[1] end
             if pt then spot[q.id] = pt end
         end
+        local zoneName = most and ZoneName(map) or nil
         -- (a quest our data has no place for: the game's own marker on this map, asked once and only if needed.
         -- The tracker already falls back to it. Without QuestieDB every one of Forever's new quests was filed
         -- under "Somewhere here", 2026-11-24)
         local marks
         local function Marked(id)
+            local QL = ns.QuestLogPretend or C_QuestLog
             if marks == nil then
                 marks = {}
-                if C_QuestLog and C_QuestLog.GetQuestsOnMap then
-                    local okM, list = pcall(C_QuestLog.GetQuestsOnMap, map)
+                if QL and QL.GetQuestsOnMap then
+                    local okM, list = pcall(QL.GetQuestsOnMap, map)
                     for _, q in ipairs(okM and type(list) == "table" and list or {}) do
                         if q.questID and q.x and q.y and not marks[q.questID] then marks[q.questID] = { q.x, q.y } end
                     end
@@ -268,15 +348,19 @@ function W.Groups(map)
                 else
                     local pt = spot[h.id] or Marked(h.id)
                     local area = pt and ns.AreaNameAt and ns.AreaNameAt(map, pt[1], pt[2]) or nil
-                    local key = area or "Somewhere here"
+                    -- (the zone's own: in no named area, or too little of it in its best one. A quest with one spot,
+                    -- or the game's marker alone, has no share: its area's, when it has one)
+                    local zone = zoneName and pt and (not area or area == zoneName or (share[h.id] or 1) < need) or false
+                    local key = zone and zoneName or area or "Somewhere here"
                     local g = by[key]
                     if not g then
                         -- (x, y: the first spot of the group's first quest, where the list draws the place: WorldPanel)
-                        g = { name = key, quests = {}, dist = 9, x = pt and pt[1], y = pt and pt[2] }
+                        g = { name = key, quests = {}, dist = 9, x = pt and pt[1], y = pt and pt[2], zone = zone or nil }
                         by[key] = g
                         out.groups[#out.groups + 1] = g
                     end
                     h.dist = pt and px and math.sqrt((pt[1] - px) ^ 2 + (pt[2] - py) ^ 2) or 9
+                    h.sx, h.sy = pt and pt[1], pt and pt[2]      -- (its spot: the Lab's quest marks place it by this)
                     if h.dist < g.dist then g.dist = h.dist end
                     g.quests[#g.quests + 1] = h
                 end
@@ -392,8 +476,9 @@ end
 
 -- The game's own marker for a held quest on a map: { map, x, y, spread } or nil
 function W.GameMarker(id, map)
-    if not (id and map and C_QuestLog and C_QuestLog.GetQuestsOnMap) then return nil end
-    local ok, list = pcall(C_QuestLog.GetQuestsOnMap, map)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if not (id and map and QL and QL.GetQuestsOnMap) then return nil end
+    local ok, list = pcall(QL.GetQuestsOnMap, map)
     for _, q in ipairs(ok and type(list) == "table" and list or {}) do
         if q.questID == id and q.x and q.y then return { map = map, x = q.x, y = q.y, spread = 0.04 } end
     end
@@ -431,9 +516,39 @@ function W.Loose()
             for k, v in pairs(extra or {}) do e[k] = v end
             out[#out + 1] = e
         end
+        -- (a next step only where it truly follows: it needs the step you did, or that step was its breadcrumb, as the
+        -- chain itself is read (QuestData.lua's StepBefore; the data's "next in chain" alone is set loosely); and none
+        -- another quest you did or hold rules out (exclusiveTo: another race's version of a class chain). The user, 29
+        -- Nov, of a Night elf warrior's "Muren Stormpike has the next step (3 of 5)": "I havent even been there", and of
+        -- Ironforge and Stormwind on the continent's list for it: "Even tho i have no quests there")
+        local function Excluded(q)
+            for _, ex in ipairs(parts.Info(q).exclusiveTo or {}) do
+                if ex > 0 and (W.IsDone(ex) or parts.Log()[ex]) then return true end
+            end
+            return false
+        end
+        -- (a done quest of an either-or group you did not take: the server marks the others done when you take one (a
+        -- class's first step in three cities: 1684 Darnassus, 1638 Stormwind, 1679 Ironforge, exclusiveTo each other).
+        -- Not yours when a sibling plainly went on: its next step done or in your log. As told saw you take it: yours.
+        -- Found offline on the user's case, 29 Nov: the loose end was 1679's next, 1678 Vejrek, Muren Stormpike)
+        local function Yours(id)
+            local ex = parts.Info(id).exclusiveTo
+            if not ex or #ex == 0 then return true end
+            if ns.ToldQuest and ns.ToldQuest(id) then return true end
+            for _, s in ipairs(ex) do
+                if s > 0 then
+                    local n = parts.Info(s).nextQuestInChain
+                    if n and n > 0 and (W.IsDone(n) or parts.Log()[n]) then return false end
+                    if ns.ToldQuest and ns.ToldQuest(s) then return false end
+                end
+            end
+            return true
+        end
         for _, id in ipairs(CompletedIDs()) do
             local nxt = parts.Info(id).nextQuestInChain
-            if nxt and nxt > 0 then Add(nxt, "chain", { after = id }) end
+            if nxt and nxt > 0 and (not parts.StepBefore or parts.StepBefore(id, nxt)) and not Excluded(nxt) and Yours(id) then
+                Add(nxt, "chain", { after = id })
+            end
         end
         local s = Store()
         for id, a in pairs(s.aside) do Add(id, "aside", { at = a.l, t = a.t }) end
@@ -597,7 +712,8 @@ local function Sentence(text, needle)
 end
 
 -- log: your quests; told: what givers said to this character (As told's book: no spoilers, you were told it);
--- book: every quest that is yours to do and not in your log, ONLY when asked (book = true): it shows what
+-- book: every quest that is yours to do and not in your log, when asked (book = true; the log's search asks every time
+-- since 5 Dec, the user: "Lets just list them here"): it shows what
 -- you have not met.
 function W.Search(text, book)
     local needle = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -639,8 +755,9 @@ end
 
 -- Why can I not get this quest --------------------------------------------------------------
 
--- sentences, for the page of a quest you do not hold
-function W.WhyNot(id)
+-- sentences, for the page of a quest you do not hold. named: the page names the giver already ("From Gnoarn,
+-- Ironforge." under the title), so the giver is not said again. The user, 6 Dec: "Where to obtain gets repeated"
+function W.WhyNot(id, named)
     local parts = P()
     local lines = {}
     if W.IsDone(id) then return { "You've done this quest." } end
@@ -665,6 +782,7 @@ function W.WhyNot(id)
     end
     local who, map = Giver(id)
     local where = map and C_Map.GetMapInfo(map)
+    if named then who = nil end
     if #lines == 0 then
         if parts.Available(id) then
             lines[1] = who and ("Available from %s%s."):format(who, where and (", in " .. where.name) or "")
@@ -674,6 +792,8 @@ function W.WhyNot(id)
         end
     elseif who then
         lines[#lines + 1] = ("Then %s has it%s."):format(who, where and (", in " .. where.name) or "")
+    elseif named then
+        lines[#lines + 1] = "Then you can take it."
     end
     return lines
 end

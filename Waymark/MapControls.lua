@@ -164,6 +164,27 @@ local function SetupMover(map)
 
     -- moving the map by hand (the edge here, the header in ZoneName.lua)
     local moving = false
+    -- the drag: the map's top-left from the cursor (dragAt: the offset, UIParent units), kept on the screen
+    -- with its clamp insets (WorldPanel.lua: the log on its left stays on too), as the game's clamp did
+    local dragFrame, dragAt, lastX, lastY
+    local function DragStep()
+        if not moving then dragFrame:SetScript("OnUpdate", nil) return end
+        if not IsMouseButtonDown("LeftButton") then return ns.MapMoveStop() end
+        local s = UIParent:GetEffectiveScale()
+        local cx, cy = GetCursorPosition()
+        local k = map:GetEffectiveScale() / s
+        local w, h = map:GetWidth() * k, map:GetHeight() * k
+        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+        local l, r, t, b = 0, 0, 0, 0
+        if map.GetClampRectInsets then l, r, t, b = map:GetClampRectInsets() end
+        l, r, t, b = (l or 0) * k, (r or 0) * k, (t or 0) * k, (b or 0) * k
+        local x = math.max(-l, math.min(dragAt[1] + cx / s, sw - w - r))
+        local y = math.min(sh - t, math.max(dragAt[2] + cy / s, h - b))
+        if x == lastX and y == lastY then return end
+        lastX, lastY = x, y
+        PinTopLeft(map, x, y)
+        PlaceTab(map)
+    end
     function ns.MapMoveStart()
         if Cfg().locked then return end  -- (locked in place: the header's menu, Placement)
         -- (docked over the minimap, Dock.lua: only the big map moves, to its own spot)
@@ -177,14 +198,41 @@ local function SetupMover(map)
         map:SetMovable(true)
         map:SetClampedToScreen(true)
         if map.SetDontSavePosition then pcall(map.SetDontSavePosition, map, true) end  -- we save it
-        map:StartMoving()
+        -- Our own drag, not the game's StartMoving: after the quest log was opened alone, the big map opened beside
+        -- it and closed with M, the game's drag took the map's place away on its first frame and the map stood
+        -- unseen till the release (the play record of 2026-12-06: StartMoving left it no point, nothing of ours
+        -- touched it in between; "the header hiding it", the small map undocked). The docked square drags this way.
+        local s = UIParent:GetEffectiveScale()
+        local cx, cy = GetCursorPosition()
+        dragAt, lastX, lastY = { x - cx / s, y - cy / s }, x, y
+        dragFrame = dragFrame or CreateFrame("Frame")
+        dragFrame:SetScript("OnUpdate", DragStep)
         moving, mapMoving = true, true
+    end
+    -- The scroll area's view of its picture made again (the game's ScrollFrame: UpdateScrollChildRect). After a drag
+    -- by the header the whole picture and its pins were gone, the frame and its corners left, while /bfi check read
+    -- the picture shown, placed and whole (the user, 29 Nov: "clicking header hides the mapart now", "I mean all
+    -- gone"; a /reload brought it back). A scroll frame draws its content through the view it keeps of it.
+    function ns.MapViewRefresh()
+        local sc = map.ScrollContainer
+        if sc and sc.UpdateScrollChildRect then pcall(sc.UpdateScrollChildRect, sc) end
     end
     function ns.MapMoveStop()
         if ns.DockSquareDragStop and ns.DockSquareDragStop() then return end
         if not moving then return end
         moving, mapMoving = false, false
-        map:StopMovingOrSizing()
+        if dragFrame then dragFrame:SetScript("OnUpdate", nil) end
+        map:StopMovingOrSizing()   -- (harmless: the game's drag isn't used now)
+        ns.MapViewRefresh()
+        C_Timer.After(0, ns.MapViewRefresh)   -- (and once the frame is laid out where it was let go)
+        -- (the map gone from the screen under the drag, its place lost: nothing to save, and put back where it
+        -- belongs, the docked spot or your own, or it stays shown with no place, unseen. It errored here on the
+        -- user's header drag, 2026-11-28, MapControls.lua:30, GetLeft nil, as the docked map vanished; "I might have
+        -- clicked the header when it dissapeared")
+        if not map:GetLeft() then
+            if ns.Docked and ns.Docked() and ns.DockPlace then ns.DockPlace(map) else RestorePosition(map) end
+            return
+        end
         if ns.Docked and ns.Docked() then
             if ns.DockBigMoved then ns.DockBigMoved(map) end  -- (not your map's own spot)
         else
@@ -219,11 +267,11 @@ local function ZoneClamp(sc, s, x, y)
     local l, t, r, b, aw, ah = ns.ZoneBounds(sc.mapID)
     if not l then return x, y end
     local hw, hh = sc:GetWidth() / s / 2, sc:GetHeight() / s / 2  -- half the view, art pixels
-    local function Axis(v, lo, hi, half, size)
-        if hi - lo <= half * 2 then return (lo + hi) / 2 / size end
-        return Clamp(v, (lo + half) / size, (hi - half) / size)
-    end
-    return Axis(x, l, r, hw, aw), Axis(y, t, b, hh, ah)
+    -- (each axis written out: a helper function made here was a new one at every call, and following you calls
+    -- this every frame; the garbage probe, 8 Dec)
+    if r - l <= hw * 2 then x = (l + r) / 2 / aw else x = Clamp(x, (l + hw) / aw, (r - hw) / aw) end
+    if b - t <= hh * 2 then y = (t + b) / 2 / ah else y = Clamp(y, (t + hh) / ah, (b - hh) / ah) end
+    return x, y
 end
 
 -- Centering ---------------------------------------------------------------
@@ -250,20 +298,55 @@ function ns.ReleaseMapView() heldAt = nil end
 function ns.MapViewHeld() return heldAt ~= nil end
 
 -- still held? Lets go once you've moved (or the map changed)
-local function Held(mapID, pos)
+-- (x, y: where you stand on that map; nil where the game cannot say)
+local function Held(mapID, x, y)
     if heldAt == nil then return false end
-    if heldAt and heldAt[1] == mapID and pos
-       and math.abs(pos.x - heldAt[2]) < HOLD_MOVE and math.abs(pos.y - heldAt[3]) < HOLD_MOVE then
+    if heldAt and heldAt[1] == mapID and x
+       and math.abs(x - heldAt[2]) < HOLD_MOVE and math.abs(y - heldAt[3]) < HOLD_MOVE then
         return true
     end
-    if heldAt == false and pos == nil then return true end  -- (nowhere to measure from yet)
+    if heldAt == false and x == nil then return true end  -- (nowhere to measure from yet)
     heldAt = nil
     return false
 end
 
+-- Following you asks two things of the game every frame, and each answer is a new table: where you stand on the
+-- shown map (1.8 KB) and the map's facts (0.5 KB), 340 KB a second at 144 fps while you stand still (the garbage
+-- probe, 8 Dec, Westfall). Neither answer is changed here, only how often it is asked for:
+-- a map's kind never changes, so it is asked once a map;
+local IS_WORLD = {}
 local function IsWorld(mapID)
-    local info = mapID and C_Map.GetMapInfo(mapID)
-    return info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.World or false
+    if not mapID then return false end
+    local world = IS_WORLD[mapID]
+    if world == nil then
+        local info = C_Map.GetMapInfo(mapID)
+        if not info then return false end  -- (not known yet: asked again next time)
+        world = Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.World or false
+        IS_WORLD[mapID] = world
+    end
+    return world
+end
+
+-- and where you stand on the shown map is the game's own last answer for as long as you have not moved a hair in
+-- the world (ns.WorldPos: numbers, no table) and the map is the same. Asked anew the frame you move, the frame
+-- the map changes, once a second regardless, and every frame where the world gives no place (a dungeon) or the
+-- game had no answer: there nothing is kept. So the map sits where it sat, at the same moment.
+local PP = {}
+local function PlayerPos(mapID)
+    local wx, wy, cont, wz
+    if ns.WorldPos then wx, wy, cont, wz = ns.WorldPos("player") end
+    local now = GetTime()
+    if wx and PP.map == mapID and PP.wx == wx and PP.wy == wy and PP.wz == wz and PP.cont == cont and now < PP.till then
+        return PP.x, PP.y
+    end
+    local pos = C_Map.GetPlayerMapPosition(mapID, "player")  -- nil in instances
+    local x, y = pos and pos.x, pos and pos.y
+    if wx and x and y and not (x == 0 and y == 0) then
+        PP.map, PP.wx, PP.wy, PP.wz, PP.cont, PP.x, PP.y, PP.till = mapID, wx, wy, wz, cont, x, y, now + 1
+    else
+        PP.map = nil
+    end
+    return x, y
 end
 
 local function CenterOnPlayer(map)
@@ -274,14 +357,15 @@ local function CenterOnPlayer(map)
 
     local mapID = map:GetMapID()
     if IsWorld(mapID) then return end  -- (the world map stays on its continents)
-    local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")  -- nil in instances
-    if not (pos and pos.x) or (pos.x == 0 and pos.y == 0) then return end
-    if Held(mapID, pos) then return end
+    local px, py
+    if mapID then px, py = PlayerPos(mapID) end
+    if not px or (px == 0 and py == 0) then return end
+    if Held(mapID, px, py) then return end
 
     -- limits at the zoom it's heading to: at the current one, mid-zoom, the
     -- limits are too tight and the pan has to catch up later (a jump)
     local s = sc.targetScale or sc:GetCanvasScale()
-    local x, y = ZoneClamp(sc, s, pos.x, pos.y)
+    local x, y = ZoneClamp(sc, s, px, py)
     local minX, maxX, minY, maxY = sc:CalculateScrollExtentsAtScale(s)
     sc:SetPanTarget(Clamp(x, minX, maxX), Clamp(y, minY, maxY))
 end
@@ -397,7 +481,9 @@ end
 function ns.NormalViewSize(sc)
     local map = BattlefieldMapFrame
     if not (Cfg().big and map and ns.NormalMapSize) then return sc:GetWidth(), sc:GetHeight() end
-    local w, h = ns.NormalMapSize(map)
+    -- (true: the shown map's own size, no wait at a zone's border. While big the window's size does not turn on
+    -- the zone, and nothing asks again five seconds later: the zoom steps would keep the last zone's reach)
+    local w, h = ns.NormalMapSize(map, true)
     if not w then return sc:GetWidth(), sc:GetHeight() end
     -- (the border round the scroll area is the same at any size)
     return math.max(1, w - (map:GetWidth() - sc:GetWidth())), math.max(1, h - (map:GetHeight() - sc:GetHeight()))
@@ -440,6 +526,9 @@ local function AddZoomLevels(sc)
     if fit and ns.WorldMapUp and ns.WorldMapUp() and not IsWorld(sc.mapID) then fit = nil end
     local lo = math.max(base[1].scale, fit or 0, CoverScale(sc) or 0)
     local hi = math.max(lo * ZOOM_STEP, ScaleForX(sc, (z.closestX or 8) * BigReach(sc)))
+    -- (the Lab's close-up by the land you see: at least as close as so many yards across; Lab/DetailLand.lua)
+    local landHi = ns.DetailLandReach and ns.DetailLandReach(sc)
+    if landHi then hi = math.max(hi, landHi) end
     -- a continent: as far as a little past where every zone opens (ZoneArt.lua),
     -- no further and no less (the closest zoom setting is for zone maps: on a
     -- continent it stopped short of the bigger zones, so they never opened)
@@ -693,12 +782,16 @@ local function AutoZoom(map)
     local cityZoom = ns.db.cityView.zoom  -- (city view: its own too)
     local sc = map.ScrollContainer
     if not (AnyAutoZoom() and sc and sc.SetZoomTarget) then lastWant = nil return end
+    -- (the world map opens on the whole zone and is never zoomed for a town: the town zoom is the small map's. The
+    -- view trace of 2026-12-05 in Lakeshire: a second after the world map opened, this glided it in to the town's
+    -- close-up; the user, "Worldmap opens zoomed in, and slowly zooms out to max view". lastWant stays the small map's)
+    if ns.WorldMapUp and ns.WorldMapUp() then return end
     if GetTime() < pauseUntil or anim then return end
     if ns.Browsing and ns.Browsing() then return end  -- (waits until you're back on your map)
 
     local mapID = map:GetMapID()
     local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
-    if Held(mapID, pos and pos.x and pos or nil) then return end  -- (waits for you to move too)
+    if Held(mapID, pos and pos.x, pos and pos.x and pos.y) then return end  -- (waits for you to move too)
     if not (pos and pos.x) or (pos.x == 0 and pos.y == 0) then return end
 
     -- why to be zoomed in: "city", "town", or false. In a capital it's city view or nothing:
@@ -714,6 +807,7 @@ local function AutoZoom(map)
         local first = lastWant == nil
         local wasIn = lastWant
         lastWant = want
+        if ns.Play then ns.Play("zoom", wasIn, want, first) end   -- (the Lab's play record; no build has it)
         local lo = ZoomRange(sc)
         if lo then
             if want then
@@ -789,6 +883,9 @@ function ns.ForgetMapView() savedView = nil end
 local function RecheckView(map)
     local sc, v = map.ScrollContainer, savedView
     if not (sc and v and v.mapID == map:GetMapID() and map:IsShown()) then return end
+    -- (not over the world map: it sets its own whole view, WorldAround. The trace of 2026-12-05: a tenth of a second
+    -- after opening, this put the kept view back over the whole zone, a small zoom in at every opening)
+    if ns.WorldMapUp and ns.WorldMapUp() then return end
     if math.abs(sc:GetCanvasScale() - v.scale) > v.scale * 0.01 then RestoreView(map, true) end
 end
 
@@ -1039,6 +1136,38 @@ local function ClassColor(unit)
 end
 
 local hovering = false
+-- The glass (One log on, OneLog.lua's ns.GlassTip): a member a row, the game's round class icon before the name in
+-- its class colour, the level faint at the right ("dead" or "offline" there instead); no yards, no health (secret on
+-- Forever at a distance). The user, 6 Dec: "Next task is party dots tooltips btw. they are ugly af, scrap the range
+-- counter on them and redesign them. The ones on the map", and of mockups/tooltips/party-tips-1.jpg: "nr 3". Laid
+-- again only when who is under the pointer, or their state, changed (this is asked ten times a second). True when drawn.
+local glassSig
+local CLASS_CIRCLES = "Interface\\TargetingFrame\\UI-Classes-Circles"
+local function GroupGlass(map, found)
+    if not (ns.OneLog and ns.OneLog() and ns.GlassTip) then return false end
+    local rows, sig = {}, {}
+    for _, m in ipairs(found) do
+        local name = UnitName(m.unit) or "?"
+        local _, class = UnitClass(m.unit)
+        local level = UnitLevel(m.unit)
+        local state = (not UnitIsConnected(m.unit) and "offline") or (UnitIsDeadOrGhost(m.unit) and "dead") or nil
+        local r, g, b = ClassColor(m.unit)
+        local tc = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+        rows[#rows + 1] = { text = name, c = { r, g, b }, at = "left", iconSize = 14,
+                            icon = tc and { file = CLASS_CIRCLES, coords = { tc[1], tc[2], tc[3], tc[4] } } or nil,
+                            right = state or (level and level > 0 and tostring(level)) or nil, rightC = "faint" }
+        sig[#sig + 1] = name .. ":" .. tostring(state) .. ":" .. tostring(level)
+    end
+    sig = table.concat(sig, "|")
+    local host = ns.GlassTipHost and ns.GlassTipHost()
+    if sig == glassSig and host == map then return true end
+    local ok, drew = pcall(ns.GlassTip, map, { kind = "party", rows = rows, map = map:GetMapID(),
+                                              scale = ns.GlassTipScale and ns.GlassTipScale(map) or 1, cost = "Hover: party tip" })
+    if not (ok and drew) then glassSig = nil return false end
+    glassSig = sig
+    if GameTooltip:IsOwned(map) then GameTooltip:Hide() end
+    return true
+end
 local function UpdateGroupTooltip(map)
     local sc = map.ScrollContainer
     local child = sc and sc.Child
@@ -1071,10 +1200,13 @@ local function UpdateGroupTooltip(map)
 
     if not found then
         if hovering and GameTooltip:IsOwned(map) then GameTooltip:Hide() end
+        if hovering and glassSig and ns.GlassTipHide then ns.GlassTipHide(map) end
+        glassSig = nil
         hovering = false
         return
     end
     hovering = true
+    if GroupGlass(map, found) then return end
     GameTooltip:SetOwner(map, "ANCHOR_CURSOR")
     local me = C_Map.GetPlayerMapPosition(mapID, "player")
     local yw, yh = ns.MapYards(mapID)
@@ -1194,6 +1326,9 @@ function ns.DetailFade(map)
     -- By how close you are to the closest step, as on a map of DETAIL_REACH steps' room: the same zoom
     -- the same detail at any size of the map (by fully out, a resize moved you along the fade), and
     -- none fully out (a big map has little room: fully out is near the closest; the user 2026-11-08)
+    -- (the Lab's close-up by the land you see, when on: by the yards across the view; Lab/DetailLand.lua)
+    local land = ns.DetailLandFade and ns.DetailLandFade(sc, lo)
+    if land then return land end
     local s = sc:GetCanvasScale()
     local fade = ns.DetailFadeAt(DETAIL_REACH * s / hi, DETAIL_REACH)
     return fade * Clamp((s / lo - 1) / 0.25, 0, 1)
@@ -1224,6 +1359,28 @@ local function PerZone(map)
     return Cfg().autoWidth and ns.ZoneBounds and map:GetMapID() and not (ns.InCave and ns.InCave())
 end
 
+-- The size per zone at a zone's border: the size follows the shown map only once that map has stayed SIZE_HOLD
+-- seconds. Walking a border the game's map for you flips, and the window flipped size with it. (The play record,
+-- 2026-12-06: by Dalaran, Hillsbrad / Alterac, three sizes in 4 s; Tirisfal / Silverpine, three in 3 s. The user,
+-- 30 Nov: "annoyed several times myself by suddenly having the map change size".) At once all the same: a map
+-- opened, the big map's key, the dock, a loading screen (SZ.now, set by UpdateShape and the events), and the
+-- first map of all. (One table: this file's top level has no room to waste on locals.)
+local SZ = { hold = 5 }
+function SZ.Map(mapID)
+    if not mapID then return mapID end
+    local now = GetTime()
+    if SZ.now or not SZ.id or SZ.id == mapID then
+        -- (the Lab's play record: back on the settled map before the wait ran out; no build has it)
+        if SZ.pending and SZ.id == mapID and not SZ.now and ns.Play then ns.Play("sizeheld", now - SZ.since, SZ.pending, mapID) end
+        SZ.id, SZ.pending = mapID, nil
+    elseif SZ.pending ~= mapID then
+        SZ.pending, SZ.since = mapID, now
+    elseif now - SZ.since >= SZ.hold then
+        SZ.id, SZ.pending = mapID, nil
+    end
+    return SZ.id
+end
+
 -- In a dungeon or raid the map has a size of its own a dungeon (dungeonSizes, by instance): the first
 -- time in, the size the map had as you went in, or your normal size if it was closed; after that what
 -- you leave it at (the user, 2026-11-07: the dungeon's own shape opened it big).
@@ -1251,13 +1408,19 @@ local function DungeonSize(map)
     return s[1], s[2]
 end
 
-local function NormalSize(map)
+-- shownNow: the shown map's size as it is, no wait at a zone's border (ns.NormalViewSize, for the zoom steps)
+local function NormalSize(map, shownNow)
     local dw, dh = DungeonSize(map)
     if dw then return dw, dh end
     local w, h = ManualSize()
     local c = Cfg()
     if not PerZone(map) then return w, h end
+    -- (your own zone's shape, not the browsed map's: undocking on another zone's map shaped the map to that
+    -- one, the user 2026-11-27: "changes map shape to match the view one is looking at, not the one im in")
     local mapID = map:GetMapID()
+    if ns.Browsing and ns.Browsing() and ns.HomeMapID then mapID = ns.HomeMapID() or mapID end
+    -- (a zone's border: the map that has stayed, not the one just flipped to)
+    if not shownNow then mapID = SZ.Map(mapID) end
     local own = c.rememberShapes and c.zoneSizes[mapID]
     if own then return own[1], own[2] end  -- dragged to that on this map
     local l, t, r, b = ns.ZoneBounds(mapID)
@@ -1349,6 +1512,8 @@ local function RefitZoom(map)
     local lo0 = levels and levels[1] and levels[1].scale
     local wasOut = lo0 and s0 <= lo0 * 1.01
     local x0, y0 = ViewCenter(sc)
+    -- (the Lab's close-up by the land you see, when on: zoomed in, a resize keeps the land in view; Lab/DetailLand.lua)
+    local landK = ns.DetailLandResize and ns.DetailLandResize(sc) or 1
     sc.bfiReshaping = true
     pcall(sc.CreateZoomLevels, sc)  -- (our hook adds our levels)
     sc.bfiReshaping = nil
@@ -1363,7 +1528,7 @@ local function RefitZoom(map)
     elseif lo0 and lo0 > 0 and not anim then
         -- (zoomed in, a resize keeps the zoom: you see more or less of the map, the close-up detail
         -- stays as it was. It was kept as times closer than fully out, which moved with the size)
-        pcall(ApplyView, sc, Clamp(s0, levels[1].scale, levels[#levels].scale), x0, y0)
+        pcall(ApplyView, sc, Clamp(s0 * landK, levels[1].scale, levels[#levels].scale), x0, y0)
     end
 end
 
@@ -1373,6 +1538,11 @@ local settleAt    -- GetTime() from which the screen's size is taken as final (S
 -- a moved map in the right half of the screen keeps its right edge (gliding
 -- to or from big: the edges in growCorner)
 local function SetShape(map, w, h)
+    -- (not while the map is held by its header: the frame is the cursor's then, and a new size placed it again by its
+    -- saved corner under the drag. The play record of 2026-12-05 on the clean client: a reshape each half second of
+    -- the hold, then "shown with no place on the screen", the map unseen till the release; the user, "clicking the
+    -- header hiding the map while held". The ticker reshapes it within half a second of the release)
+    if mapMoving then return end
     local oldW, oldH = map:GetWidth(), map:GetHeight()
     if math.abs(oldW - w) < 0.5 and math.abs(oldH - h) < 0.5 then return end
     local pos = Cfg().pos
@@ -1433,12 +1603,19 @@ local function UpdateShape(instant, force, time)
     if not (map and defaultW and map.ScrollContainer) or shapeDragging then return end
     -- browsing other maps (Browse.lua): the shape stays, so going between
     -- zone and continent is one smooth zoom; back home it's your zone's again
-    if ns.Browsing and ns.Browsing() and not force then return end
+    if ns.Browsing and ns.Browsing() and not force then SZ.browsed = true return end
+    -- (asked for at once, the map not on screen, or back from browsing with your own click: no wait at a zone's
+    -- border, SZ. Back from browsing: a zone crossed meanwhile would else size the window five seconds after)
+    SZ.now = instant or force or not map:IsShown() or SZ.browsed or (SZ.worldUntil and GetTime() < SZ.worldUntil)
+    SZ.browsed = nil
     local tw, th = WantedSize(map)
+    SZ.now = nil
     if shapeTarget and math.abs(tw - shapeTarget[1]) < 1 and math.abs(th - shapeTarget[2]) < 1 then
         return  -- already heading there
     end
     local fw, fh = map:GetWidth(), map:GetHeight()
+    -- (the Lab's play record: a new size wanted for a shown map; no build has it)
+    if ns.Play and map:IsShown() and (math.abs(tw - fw) >= 1 or math.abs(th - fh) >= 1) then ns.Play("size", fw, fh, tw, th) end
     if instant or not map:IsShown() or (math.abs(tw - fw) < 1 and math.abs(th - fh) < 1) then
         shapeTarget = nil
         shapeFrame:SetScript("OnUpdate", nil)
@@ -1578,6 +1755,16 @@ function ns.SetMapSize(w, h, dragging)
     local c = Cfg()
     local perZone = PerZone(map)
     local mapID = perZone and c.rememberShapes and map:GetMapID()
+    -- (browsing another map, the size is your own zone's, as its shape is (NormalSize): sized up on another zone,
+    -- it went to that zone, and back home the map shrank to your zone's old size; the user 2026-11-27: "Clicking
+    -- around, sizing up the map, and clicking back to darna(where im in) makes the map go back to darnassus size")
+    if mapID and ns.Browsing and ns.Browsing() and ns.HomeMapID then mapID = ns.HomeMapID() or mapID end
+    -- (your hand on the grip: the size is this map's from now on, no wait at a zone's border, SZ)
+    if perZone then
+        local id = map:GetMapID()
+        if ns.Browsing and ns.Browsing() and ns.HomeMapID then id = ns.HomeMapID() or id end
+        SZ.id, SZ.pending = id, nil
+    end
     if c.big then
         local world = ns.MapKind and ns.MapKind() == "world"
         if w then
@@ -1893,6 +2080,7 @@ local function WorldOpen(map, fromSmall)
     c.worldBack = fromSmall and true or nil
     RefreshBigButton()
     EscapeWatch()
+    StopAnim()   -- (a town zoom's glide begun on the small map does not run on into the world map: it opens whole)
     WorldAround(map)
     if ns.WorldMapShowNow then ns.Safe("World map open", ns.WorldMapShowNow) end
 end
@@ -2533,6 +2721,7 @@ function ns.SetupMapControls(map)
     local enter = CreateFrame("Frame")
     enter:RegisterEvent("PLAYER_ENTERING_WORLD")
     enter:SetScript("OnEvent", function()
+        SZ.worldUntil = GetTime() + 3  -- (a loading screen: the size is for where you are now, no wait)
         -- (the world map: closed its own way, so the small map keeps its place: fix 1 of the switch's report)
         if IsInInstance() and not (ns.Docked and ns.Docked()) then
             if ns.WorldMapUp() then WorldClose(map) else SmallNow() end

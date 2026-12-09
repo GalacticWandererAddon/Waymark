@@ -259,11 +259,13 @@ ns.PRESET_SETTINGS["minimalist"] = {
 		alpha = 0.80000001192092896,
 		arrows = false,
 		color = true,
-		colorBy = "type",
+		colorBy = "quest",
 		drops = true,
 		hush = true,
 		look = "dots",
-		shown = false,
+		marks = true,
+		shown = true,
+		ways = true,
 	},
 	ink = {
 		alpha = 1,
@@ -318,20 +320,6 @@ ns.PRESET_SETTINGS["minimalist"] = {
 		shapeGrow = 0.14999999999999999,
 		unlocked = true,
 		width = 393.9779590687865,
-		zoneSizes = {
-			[1414] = {
-				811.07830810546875,
-				598.92401123046875,
-			},
-			[1415] = {
-				828.411376953125,
-				615.5906982421875,
-			},
-			[2521] = {
-				509.16049194335938,
-				287.31820678710938,
-			},
-		},
 	},
 	mapHour = {
 		on = true,
@@ -671,7 +659,7 @@ ns.PRESET_SETTINGS["minimalist"] = {
 		goldTitles = true,
 		groupByArea = true,
 		headerArt = true,
-		headerSize = 15,
+		headerSize = 12,
 		hideDoneObjectives = false,
 		hideDungeon = false,
 		hideElite = false,

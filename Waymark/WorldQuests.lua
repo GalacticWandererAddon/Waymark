@@ -14,7 +14,7 @@ local _, ns = ...
 local D = ns.WorldQuestData
 -- Forever's new quests (Data\ForeverQuests.lua, by hand) join the generated rows, never over one
 if D and ns.FOREVER and ns.ForeverQuestData then
-    for _, kind in ipairs({ "quests", "npcs", "items", "bossloot" }) do
+    for _, kind in ipairs({ "quests", "npcs", "objects", "items", "bossloot" }) do   -- (objects: a quest's end, 6 Dec)
         for id, row in pairs(ns.ForeverQuestData[kind] or {}) do
             if not D[kind][id] then D[kind][id] = row end
         end
@@ -23,6 +23,92 @@ if D and ns.FOREVER and ns.ForeverQuestData then
     for id, fields in pairs(ns.ForeverQuestData.fix or {}) do
         local row = D.quests[id]
         if row then for i, v in pairs(fields) do row[i] = v end end
+    end
+    -- (AllTheThings' quest givers, Data\ForeverGivers.lua, after the fixes: a quest with no starter of ours gets
+    -- ATT's givers, and its races and classes where ours names none; an NPC with no row gets one, with no spots
+    -- ATT's spots. Nothing of ours replaced. An added NPC of no known side is still guessed by its town:
+    -- D.attNpcs, QuestData.lua's ns.NpcSide)
+    local G = ns.ForeverQuestData.givers
+    if G then
+        D.attNpcs = {}
+        for id, g in pairs(G.npcs or {}) do
+            local n = D.npcs[id]
+            if not n then
+                D.npcs[id] = { g[1], nil, g[2], g[3] }
+                if not g[2] then D.attNpcs[id] = true end
+            elseif not n[4] or n[4] == "" then
+                n[4] = g[3]
+            end
+        end
+        -- (a thing a quest starts from: an object with its spots, an item by name; a row only where we have none)
+        for id, g in pairs(G.objects or {}) do
+            local r = D.objects[id]
+            if not r then D.objects[id] = { g[1], g[2] }
+            elseif not r[2] or r[2] == "" then r[2] = g[2] end
+        end
+        for id, g in pairs(G.items or {}) do
+            if not D.items[id] then D.items[id] = { g[1] } end
+        end
+        for id, g in pairs(G.quests or {}) do
+            local row = D.quests[id]
+            local s = row and row[16]
+            if row and not (type(s) == "table" and ((s[1] and s[1][1]) or (s[2] and s[2][1]) or (s[3] and s[3][1]))) then
+                row[16] = { g[1], g[4], g[5] }
+                if row[4] == nil then row[4] = g[2] end
+                if row[5] == nil then row[5] = g[3] end
+            end
+        end
+        -- (a craftsman's writ's customer, its turn-in, where ours names nobody)
+        for id, npcs in pairs(G.ends or {}) do
+            local row = D.quests[id]
+            local e = row and row[17]
+            if row and not (type(e) == "table" and ((e[1] and e[1][1]) or (e[2] and e[2][1]))) then row[17] = { npcs } end
+        end
+    end
+    -- (AllTheThings' places for objectives our rows name but cannot place, Data\ForeverObjectives.lua: an NPC,
+    -- object or item row where we have none, spots where ours has none, drops for an item that names nobody we can
+    -- place, and an item found where it lies as a spot of the quest's own, field 25. Nothing of ours replaced)
+    local P = ns.ForeverQuestData.objectivePlaces
+    if P then
+        for kind, pos in pairs({ npcs = 4, objects = 2 }) do
+            for id, p in pairs(P[kind] or {}) do
+                local r = D[kind][id]
+                if not r then
+                    r = { p[1] }
+                    D[kind][id] = r
+                end
+                if not r[pos] or r[pos] == "" then r[pos] = p[2] end
+            end
+        end
+        for id, p in pairs(P.items or {}) do
+            local r = D.items[id]
+            if not r then
+                D.items[id] = { p[1], p[2] }
+            else
+                local drops = r[2] or {}
+                r[2] = drops
+                local have = {}
+                for _, n in ipairs(drops) do have[n] = true end
+                for _, n in ipairs(p[2]) do
+                    if not have[n] then drops[#drops + 1] = n end
+                end
+            end
+        end
+        for id, list in pairs(P.spots or {}) do
+            local r = D.quests[id]
+            if r and not r[25] then r[25] = list end
+        end
+    end
+    -- (turn-ins read from Forever's own quests, Data\ForeverTurnIns.lua: field 26, a reading, used only where the
+    -- row's own field 17 names nobody; see finishedBy below and QuestData.lua's Mixed)
+    for id, npcs in pairs(ns.ForeverQuestData.turnIns or {}) do
+        local r = D.quests[id]
+        if r then r[26] = npcs end
+    end
+    -- (breadcrumbs and the quest each leads to, Data\ForeverBreadcrumbs.lua: field 27, breadcrumbForQuestId)
+    for id, target in pairs(ns.ForeverQuestData.breadcrumbFor or {}) do
+        local r = D.quests[id]
+        if r and not r[27] then r[27] = target end
     end
     -- (new drops on a classic boss, after the ones with chances: a row's chances stay in step)
     for instance, bosses in pairs(ns.ForeverQuestData.lootAdded or {}) do
@@ -131,6 +217,7 @@ local QUEST_FIELD = {
     specialFlags = 7, nextQuestInChain = 8, preQuestSingle = 9, preQuestGroup = 10, parentQuest = 11,
     exclusiveTo = 12, requiredSkill = 13, requiredMinRep = 14, requiredMaxRep = 15,
     questType = 22, sourceItemId = 23,   -- (questType: ours only, the game's quest type)
+    breadcrumbForQuestId = 27,           -- (Forever's only, Data\ForeverBreadcrumbs.lua)
 }
 
 -- a quest text with the game's fill-ins: $N your name, $R race, $C class,
@@ -153,6 +240,7 @@ function ns.OwnQuestDB()
     if not (D and D.quests) then own = false return nil end
     local Q, N, O, I = D.quests, D.npcs, D.objects, D.items
     local ids
+    local crumbsTo   -- (breadcrumbs by the quest they lead to, built on first ask)
     local zoneDB = { private = { areaIdToUiMapId = {}, subZoneToParentZone = {}, dungeons = {} } }
     for _, z in ipairs(D.zones) do zoneDB.private.areaIdToUiMapId[z[2]] = z[1] end
     own = {
@@ -203,7 +291,16 @@ function ns.OwnQuestDB()
                 return out
             end,
             startedBy = Field(Q, 16),
-            finishedBy = Field(Q, 17),
+            -- (a row's own turn-in, else the one read from the quest's words or chain, field 26, Forever's only)
+            finishedBy = function(id)
+                local r = Q[id]
+                if not r then return nil end
+                local e = r[17]
+                if type(e) == "table" and ((e[1] and e[1][1]) or (e[2] and e[2][1])) then return e end
+                return r[26] and { r[26] } or e
+            end,
+            -- (the row's own only: QuestData.lua's Mixed puts QuestieDB's before a read one)
+            finishedByOwn = Field(Q, 17),
             objectives = Field(Q, 18),
             rewards = Field(Q, 24),     -- (ours only: { choice, fixed, copper })
             objectivesText = function(id) local r = Q[id] return r and Fill(r[19]) end,
@@ -212,9 +309,31 @@ function ns.OwnQuestDB()
                 local t = Q[id] and Q[id][21]
                 return t and { Fill(t[1]), Spawns(t[2]) }
             end,
-            extraObjectives = function() return nil end,
+            -- (field 25, Forever's only: { { name, spawns } } of an objective found where it lies, AllTheThings'
+            -- spots, Data\ForeverObjectives.lua; as QuestieDB's: { { spawns, icon, text } })
+            extraObjectives = function(id)
+                local l = Q[id] and Q[id][25]
+                if not l then return nil end
+                local out = {}
+                for _, e in ipairs(l) do out[#out + 1] = { Spawns(e[2]), nil, e[1] } end
+                return out
+            end,
             reputationReward = function() return nil end,
-            breadcrumbs = function() return nil end,
+            -- (the breadcrumbs leading to a quest, from field 27: as QuestieDB's, a list of ids)
+            breadcrumbs = function(id)
+                if not crumbsTo then
+                    crumbsTo = {}
+                    for b, r in pairs(Q) do
+                        local t = r[27]
+                        if t then
+                            crumbsTo[t] = crumbsTo[t] or {}
+                            table.insert(crumbsTo[t], b)
+                        end
+                    end
+                    for _, l in pairs(crumbsTo) do table.sort(l) end
+                end
+                return crumbsTo[id]
+            end,
         },
         Npc = {
             name = Field(N, 1),

@@ -18,13 +18,19 @@ gone={},
 goneNames={ ["Your Reward has Arrived!"]=true },
 -- items that start a quest, found inside a dungeon: item = the instance (Learn.lua QuestItemDungeon): "find on map"
 -- lights the dungeon's entrance, quest details say where. The Treaty of Understanding: the vault, Hall of Thanes.
-itemIn={ [281030]=3065 },
+-- The Ruins of Lordaeron's crests, letter, head and insignia, the Excavation Site's two Titan Relics: AllTheThings files
+-- each quest's starting item under its dungeon, and our rows have them drop from its monsters or bosses (6 Dec).
+itemIn={ [281030]=3065, [268579]=2999, [275521]=2999, [251522]=2999, [280438]=2999, [268535]=2999,
+    [270865]=2998, [270866]=2998 },
 -- Forever's own dungeons' entrances (the game's files have none): instance = { uiMapID, x, y }, 0-1. Learn.lua
 -- LearnedEntrance takes a walked-in one first. The Hall of Thanes: Ironforge 32.5, 44.5 (the user, 2026-11-09).
 entrances={ [3065]={ 1455, 0.325, 0.445 }, [2999]={ 1458, 0.725, 0.115 }, [2998]={ 1437, 0.48, 0.565 },
     [2959]={ 1416, 0.08, 0.62 },
     [2970]={ 1434, 0.214, 0.279 }, [3039]={ 2548, 0.375, 0.375 }, [2994]={ 1445, 0.75, 0.15 },
     [2974]={ 1447, 0.387, 0.334 }, [3001]={ 1449, 0.481, 0.061 } },
+-- the same doors on another map, { uiMapID, x, y } each (Dungeon.lua EntrancesOn; a continent takes the first that
+-- lands on it). The Ruins of Lordaeron's on Tirisfal Glades: 62.8, 67.6, the user's cursor on the door, 6 Dec.
+entranceAlso={ [2999]={ { 1420, 0.628, 0.676 } } },
     -- (Ruins of Lordaeron: Undercity 72.5, 11.5; Excavation Site: Wetlands 48.0, 56.5; City of Dalaran: Alterac
     -- Mountains 8.0, 62.0. From warcrafttavern.com's dungeon guides, 2026-11-14, plain facts: the Drowned City
     -- underwater off Stranglethorn 21.4, 27.9 (a cavern by a large tablet, past the Vile Reef); Krol'dok
@@ -39,6 +45,86 @@ entrances={ [3065]={ 1455, 0.325, 0.445 }, [2999]={ 1458, 0.725, 0.115 }, [2998]
 -- (98398), then the Oracle Tree Bark (object 673378) offers it, not Sentinel Arynia (2026-11-08).
 fix={
 [940]={ [9]={98398}, [16]={nil,{673378}} },
+-- Alba Fairmoon's chain in Westfall ("Toxic Soil"): the sweep gave its steps no order, so all six stood on her pin
+-- at once (the user, 6 Dec: "Pins show 6 quests available from Alba Fairmoon. Only 1 new actually is"). The order:
+-- Wowhead's Forever series box, the same on all ten pages, and the story text (each step speaks of the one before),
+-- 6 Dec. Murloc Gills is left free: the user took it a second after Testing the Wells (their Questie journal).
+-- The State of the Mines comes after Testing the Wells, not Murloc Gills: its own words open "The well samples you
+-- collected contain toxic metals!", and the series box's order is no order of needs (its second step, Murloc Gills,
+-- was held while Testing the Wells waited to be handed in). The chain is a line, so Murloc Gills stands beside it,
+-- free. The user, 7 Dec, of Testing the Wells' page: "no chain connection in the log."
+-- Her first two are handed in to her (the user's shot, 6 Dec: "Testing the wells turnin not showing"; her window
+-- offers Testing the Wells to hand in and lists Murloc Gills, held): their lines name nobody, so no bake read it.
+[92742]={ [17]={{253092}} },  -- Testing the Wells
+[92744]={ [17]={{253092}} },  -- Murloc Gills
+[92745]={ [9]={92742} },  -- The State of the Mines, after Testing the Wells
+[92747]={ [9]={92745} },  -- Moonbrook Espionage
+[92748]={ [9]={92747} },  -- Explosive Consultation (to Stormwind)
+[92749]={ [9]={92748} },  -- A Dynamite Plan
+[92750]={ [9]={92749} },  -- Detonation at a Distance
+[92751]={ [9]={92750} },  -- Detonation at a Distance (the kit)
+[92752]={ [9]={92751} },  -- Explosive Consultation (back to Alba)
+[92753]={ [9]={92752} },  -- Destruction in Deadmines
+[92819]={ [9]={92753} },  -- Destruction in Deadmines (the detonator)
+-- Forever's nine dungeons' swept quests (no givers in the sweep): who gives and takes them in, from Wowhead's
+-- Forever pages, read one at a time on 6 Dec; [4] the side (77 Alliance, 178 Horde, none: both). Those Wowhead
+-- names no giver for start inside the dungeon. Their places: the npcs below, or the generated data's rows.
+-- Drowned City
+[95775]={ [4]=178, [16]={{2519}}, [17]={{2519}} },  -- The Drowned City
+[95776]={ [4]=178, [16]={{2464}}, [17]={{2464}} },  -- The Only Good Brinescale...
+[95787]={ [4]=77, [16]={{2277}}, [17]={{2277}} },  -- Take Two With Water
+[95788]={ [4]=77, [16]={{2277}}, [17]={{2277}} },  -- Magics of the Drowned City
+[95789]={ [16]={{773}}, [17]={{773}} },  -- Shady Saltseers
+[95791]={ [16]={{773}}, [17]={{773}} },  -- The Saltseer Captain
+[96774]={ [4]=178, [16]={{264074}}, [17]={{264074}} },  -- Ancient Gurubashi Idol
+[97130]={ [4]=77, [16]={{31439}}, [17]={{31439}} },  -- Ancient Gurubashi Secrets
+-- Krol'dok Stronghold
+[94968]={ [4]=178, [16]={{256418}}, [17]={{256418}} },  -- Eye of Mugg
+[94969]={ [4]=77 },  -- Krol'dok No More!: starts inside, Wowhead names no giver
+[94972]={ [4]=178, [16]={{256710}}, [17]={{256710}} },  -- Tome of Twilight
+[94975]={ [4]=178, [16]={{258570}}, [17]={{258570}} },  -- A Token of Vengeance
+[94982]={ [4]=77, [16]={{257558}}, [17]={{257558}} },  -- Eye of Mugg
+[94983]={ [4]=77, [16]={{258023}}, [17]={{258023}} },  -- Twilight Mementos
+[94984]={ [4]=77, [16]={{257591}}, [17]={{257591}} },  -- Tome of Twilight
+[95056]={ [4]=178 },  -- Krol'dok No More!: starts inside, Wowhead names no giver
+[96771]={ [4]=77, [16]={{268425}}, [17]={{268425}} },  -- Vengeance of the Highborne
+-- Alcaz Prison
+[95262]={ [4]=77, [16]={{260271}} },  -- The Secret Prison
+[95263]={ [4]=77, [17]={{260271}} },  -- Somber News: Wowhead names no giver
+[96337]={ [17]={nil,{611086}} },  -- More Valuable Than Gold: ends at Connery's Trunk (AllTheThings' note, 6 Dec)
+[95309]={ [4]=178, [16]={{260383}} },  -- No Orc Left Behind
+[95454]={ [4]=178 },  -- The Honor of the Kor'kron: starts inside, Wowhead names no giver
+[95483]={ [4]=178, [17]={{4949}} },  -- Thrall Needs to Know: Wowhead names no giver
+[96332]={ [4]=178, [16]={{260383}}, [17]={{260383}} },  -- A Little Payback
+[96334]={ [4]=178, [16]={{260383}}, [17]={{3144}} },  -- Blood Red Bandanas
+-- [96335] The Man in the Iron Chains: starts inside, Wowhead names no giver
+-- [96337] More Valuable Than Gold: starts from Mason Connery's note, found inside; ends at Connery's Trunk, Westfall 43.4, 67.9 (an object: no row for it here)
+[96369]={ [4]=178 },  -- Bad News for Folkar: starts inside, Wowhead names no giver
+[96381]={ [4]=77, [16]={{260271}}, [17]={{260271}} },  -- A Bit of Wet Work
+[96772]={ [4]=77, [16]={{20735}}, [17]={{20735}} },  -- The Dragon's Journal
+-- Blackmaw Hold
+[92065]={ [16]={{236573}}, [17]={{236573}} },  -- Blackmaw Reclamation
+[92066]={ [16]={{249853}}, [17]={{249853}} },  -- The Twin Bears
+-- [92067] Feeding Time!: starts inside, Wowhead names no giver
+[92069]={ [16]={{8405}}, [17]={{8405}} },  -- Claws That Rend, Tusks that Gore
+[92070]={ [17]={{249855}} },  -- A Lost Memento: starts from the Feathered Charm Necklace, found inside
+[92343]={ [4]=178, [16]={{5770}}, [17]={{5770}} },  -- Get to the Roots of It
+[92344]={ [4]=77, [16]={{4217}}, [17]={{4217}} },  -- Get to the Roots of It
+[96246]={ [16]={{235903}}, [17]={{235903}} },  -- Blackmaw Pouches
+[97173]={ [4]=77, [16]={{31439}}, [17]={{31439}} },  -- Blackmaw Magic
+[97198]={ [4]=178, [16]={{259118}}, [17]={{259118}} },  -- Blackmaw Magic
+[97327]={ [16]={{235903}}, [17]={{235903}} },  -- Blackmaw Pouches
+-- the Shaper's Terrace
+[95790]={ [4]=77, [17]={{8256}} },  -- Digestible Research: Wowhead names no giver
+-- the Excavation Site's, by AllTheThings (6 Dec): Seeking Caitlin leads to Lost in the Thicket Things (its breadcrumb,
+-- shut once that one is taken; Caitlin gives it); Fallen in the Fen is given by Dorin's brother, found inside
+[95737]={ [27]=95647 },  -- Seeking Caitlin
+[95795]={ [4]=77, [16]={{262465}} },  -- Fallen in the Fen (the Alliance's: AllTheThings; Dorin and his brother are)
+[95924]={ [4]=77, [16]={{8256}}, [17]={{8256}} },  -- Panic at the Digsite
+[95925]={ [4]=77, [16]={{8256}}, [17]={{8256}} },  -- Mapping the Way Forward
+[95926]={ [4]=178, [16]={{2055}}, [17]={{2055}} },  -- The Dark Crystal
+[95928]={ [4]=178, [16]={{263445}}, [17]={{263445}} },  -- Crystalline Elements
+[97049]={ [4]=178, [16]={{10136}}, [17]={{10136}} },  -- Essence of Seeping Slimes
 },
 quests={
 -- Teldrassil (the user's quest note, 2026-11-08: Byancie doesn't offer it yet with The Great Tree Provides in the log;
@@ -64,39 +150,47 @@ quests={
 -- The Hall of Thanes
 [96403]={"Important Heirlooms",15,10,77,0,1537,0,0,nil,nil,nil,nil,nil,nil,nil,{{265003}},{{265003}},{nil,nil,{{274289}}},"Collect 8 Dwarven Heirlooms from the Hall of Thanes.",2950,nil,81,nil,{{{279898,1},{280096,1}}}},
 [96394]={"The Restless Dead",15,10,76,0,1537,0,0,nil,nil,nil,nil,nil,nil,nil,{{264943}},{{264943}},{{{263389},{263390}}},"Put the Enraged Apparitions and Tormented Souls in the Hall of Thanes to rest for Afadra Dunwall.",2300,nil,81,nil,{{{279897,1},{280095,1}}}},
+-- Earthseer Farsen's camp over Gol'Bolar Quarry (the swept rows had no givers: Farsen's Watch never showed, the user
+-- 6 Dec). Givers, places and the kill from AllTheThings' Forever data; levels, words, XP and order from the server's.
+-- Farsen's Watch needs no breadcrumb: the game offered it to a level 14 dwarf who had not done it (the quest record).
+[96408]={"A Visitor to Dun Morogh",13,9,77,0,1,0,96392,nil,nil,nil,nil,nil,nil,nil,{{1376}},{{264936}},nil,"Investigate the campsite overlooking the Gol'Bolar Quarry.",675,nil,nil,nil,nil},
+[96392]={"Farsen's Watch",13,9,77,0,1,0,96390,nil,nil,nil,nil,nil,nil,nil,{{264936}},{{264936}},nil,"Speak with Earthseer Farsen and ask him to lend you his far sight to observe the Dark Iron threat.",675,nil,nil,nil,nil},
+[96390]={"Nip 'Em in the Bud",13,9,77,0,1,0,0,{96392},nil,nil,nil,nil,nil,nil,{{264936}},{{264936}},{{{6123}}},"Slay Dark Iron Spies in Dun Morogh.",900,nil,nil,nil,nil},
 [96391]={"Underground Map",15,9,77,0,1,0,96393,nil,nil,nil,nil,nil,nil,nil,{nil,nil,{274268}},{{264936}},nil,"Take the Dark Iron Map to Earthseer Farsen in Dun Morogh.",1050,nil,81,274268,nil},
 [96393]={"Old Ironforge Incursion",16,9,76,0,1,0,0,{96391},nil,nil,nil,nil,nil,nil,{{264936}},{{2784}},nil,"Deal with the Dark Iron incursion in the Hall of Thanes, then report to King Magni Bronzebeard in Ironforge.",3200,nil,81,nil,{{{279894,1},{279895,1},{279896,1}}}},
 [98423]={"The Treaty of Understanding",16,9,77,0,1537,0,0,nil,nil,nil,nil,nil,nil,nil,{nil,nil,{281030}},{{2784}},nil,"Bring the treaty from the vault in the Reliquary of Kings to King Magni Bronzebeard in Ironforge.",2550,nil,81,281030,nil},
-[96395]={"An Ancient Grudge",15,10,0,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{265002}},nil,{{{261306}}},"Put Faldrim Anvilmar to rest for the Ghostly Attendant in Anvilmar's Rest.",2300,nil,81,nil,{{{279899,1},{279900,1}}}},
+[96395]={"An Ancient Grudge",15,10,0,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{265002}},{{265002}},{{{261306}}},"Put Faldrim Anvilmar to rest for the Ghostly Attendant in Anvilmar's Rest.",2300,nil,81,nil,{{{279899,1},{279900,1}}}},
 -- City of Dalaran (the user's paste of Wowhead's pages; rewards wait on their item ids)
-[96984]={"Heart of Disruption",33,24,178,0,0,0,0,{92434},nil,nil,nil,nil,nil,nil,{{269127}},{{2410}},nil,"Collect the Arcane Mote in the City of Dalaran for Magus Wordeen Voidglare in Tarren Mill.",9400,nil,81,nil,{{{279842,1},{279843,1},{279844,1}}}},
+[96984]={"Heart of Disruption",33,24,178,0,0,0,97287,{92434},nil,nil,nil,nil,nil,nil,{{269127}},{{2410}},nil,"Collect the Arcane Mote in the City of Dalaran for Magus Wordeen Voidglare in Tarren Mill.",9400,nil,81,nil,{{{279842,1},{279843,1},{279844,1}}}},
 [96986]={"The Grave Knight",33,24,178,0,267,0,0,nil,nil,nil,nil,nil,nil,nil,{{2278}},{{2278}},{{{247126}}},"Defeat Atrexis the Grave Knight in the City of Dalaran for Melisara in Tarren Mill.",9400,nil,81,nil,{{{251963,1},{251965,1}}}},
 [96988]={"Source of Power",33,24,178,0,1497,0,0,nil,nil,nil,nil,nil,nil,nil,{{11044}},{{11044}},nil,"Collect 6 Cracked Sentry Cores in the City of Dalaran for Doctor Martin Felben in Undercity.",9400,nil,81,nil,{{{279847,1},{279848,1}}}},
 [96987]={"Opportunistic Education",33,24,178,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{268743}},{{268743}},nil,"Collect the Founding of Dalaran from the City of Dalaran for Rexxie Copperclutch near the sewer entrance.",9400,nil,81,nil,{{{279845,1}}}},
 [92489]={"Power Overwhelming",33,24,77,0,1519,0,0,nil,nil,nil,nil,nil,nil,nil,{{5694}},{{5694}},{{{246016}}},"Slay the Mana Elemental in the City of Dalaran for High Sorcerer Andromath in Stormwind City.",9400,nil,81,nil,{{{251962,1},{279849,1}}}},
 [92456]={"A Green Sample",33,24,77,0,1519,0,0,nil,nil,nil,nil,nil,nil,nil,{{5502}},{{5502}},nil,"Collect a Fel Infused Blossom from the City of Dalaran for Shylamiir in Stormwind City.",9400,nil,81,nil,{{{279835,1},{279836,1}}}},
-[92458]={"Heart of Disruption",33,24,77,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{269127}},{{269127}},nil,"Collect the Arcane Mote for the Image of Archmage Modera near the City of Dalaran. First An Alarming Request, from Emissary Jacques in Southshore's town hall.",9400,nil,81,nil,{{{279841,1},{279839,1},{279840,1}}}},
+[92458]={"Heart of Disruption",33,24,77,0,0,0,92459,{92432},nil,nil,nil,nil,nil,nil,{{269127}},{{269127}},nil,"Collect the Arcane Mote for the Image of Archmage Modera near the City of Dalaran. First An Alarming Request, from Emissary Jacques in Southshore's town hall.",9400,nil,81,nil,{{{279841,1},{279839,1},{279840,1}}}},
 [92457]={"Starving Arcane",33,24,77,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{269127}},{{269127}},nil,"Defeat 8 Seeking Remnants, 8 Saturated Remnants and 8 Mana Echoes inside the City of Dalaran for Archmage Modera. First An Alarming Request, from Emissary Jacques in Southshore's town hall.",9400,nil,81,nil,{{{279837,1},{279838,1}}}},
 -- Excavation Site (no XP or turn-ins yet, but for the relic)
 [95647]={"Lost in the Thicket Things",31,24,77,0,11,0,95809,nil,nil,nil,nil,nil,nil,nil,{{1480}},nil,nil,"Find Caitlin Grassman's husband in the Excavation Site.",nil,nil,81,nil,nil},
 [95772]={"Songblade Search",31,24,77,0,44,0,0,nil,nil,nil,nil,nil,nil,nil,{{956}},nil,nil,"Find Dorin Songblade's brother at the Excavation Site.",nil,nil,81,nil,{{{271769,1},{271768,1}}}},
 [95646]={"Horrors in the Highland",31,24,77,0,11,0,0,{463},nil,nil,nil,nil,nil,nil,{{1244}},nil,nil,"Deal with the horrors at the Excavation Site for Rethiel the Greenwarden.",nil,nil,81,nil,{{{271667,1},{271664,1},{271670,1}}}},
 [95810]={"Lost Relic Carry",31,24,77,0,11,0,98824,nil,nil,nil,nil,nil,nil,nil,{nil,nil,{270865}},{{1077}},nil,"Bring the Titan Relic, dropped by the Relic Guardian, to Prospector Whelgar in the Wetlands excavation site.",1250,nil,81,270865,nil},
-[98824]={"Prehistoric Prism",31,24,77,0,11,0,0,{95810},nil,nil,nil,nil,nil,nil,nil,nil,nil,"Follows Lost Relic Carry.",nil,nil,81,nil,{{{271766,1},{271767,1},{271716,1}}}},
+[98824]={"Prehistoric Prism",31,24,77,0,11,0,0,{95810},nil,nil,nil,nil,nil,nil,{{1077}},nil,nil,"Follows Lost Relic Carry.",nil,nil,81,nil,{{{271766,1},{271767,1},{271716,1}}}},
 [98815]={"Highland Hides",28,24,77,0,11,0,0,{469},nil,nil,nil,nil,nil,nil,{{2094}},nil,nil,"For James Halloran, after Daily Delivery.",nil,nil,81,nil,{{{2545,1},{3561,1},{3681,1}}}},
-[95809]={"Heartwoven",31,24,77,0,11,0,0,{95647},nil,nil,nil,nil,nil,nil,nil,nil,nil,"Follows Lost in the Thicket Things.",nil,nil,81,nil,{{{280766,1}}}},
-[96800]={"Past Due",30,30,0,0,0,0,0,nil,nil,nil,nil,nil,nil,nil,{{264265}},{{264265}},{nil,nil,{{273169}}},"Retrieve The Lost Magic of the Runemasters from Arcanist Doan in the Library of the Scarlet Monastery for Magus Olvek in Dalaran.",nil,nil,81,nil,nil},
+[95809]={"Heartwoven",31,24,77,0,11,0,0,{95647},nil,nil,nil,nil,nil,nil,{{262681}},nil,nil,"Follows Lost in the Thicket Things.",nil,nil,81,nil,{{{280766,1}}}},
+-- (Past Due is Scarlet Monastery's, not the Excavation Site's: the server files it there, 796, AllTheThings' maps and its
+-- own words say so, 6 Dec)
+[96800]={"Past Due",30,30,77,0,796,0,0,nil,nil,nil,nil,nil,nil,nil,{{264265}},{{264265}},{nil,nil,{{273169}}},"Retrieve The Lost Magic of the Runemasters from Arcanist Doan in the Library of the Scarlet Monastery for Magus Olvek in Dalaran.",nil,nil,81,nil,nil},
 [95697]={"Changing Tastes",31,24,178,0,1637,0,0,nil,nil,nil,nil,nil,nil,nil,{{3368}},nil,nil,"From the Excavation Site, for Borstan in Orgrimmar.",nil,nil,81,nil,{{{280766,1},{280805,1}}}},
-[95682]={"Open the Maw",31,24,178,0,11,0,0,nil,nil,nil,nil,nil,nil,nil,{{13155}},nil,nil,"For the Deathstalker Agent hiding in the hills by the Excavation Site.",nil,nil,81,nil,{{{271740,1},{271732,1}},{{271745,1}}}},
+[95682]={"Open the Maw",31,24,178,0,11,0,0,{95663},nil,nil,nil,nil,nil,nil,{{13155}},nil,nil,"For the Deathstalker Agent hiding in the hills by the Excavation Site.",nil,nil,81,nil,{{{271740,1},{271732,1}},{{271745,1}}}},
 [95664]={"Elder Knowledge",31,24,178,0,0,0,98823,nil,nil,nil,nil,nil,nil,nil,{nil,nil,{270866}},nil,nil,"Loot the Titan Relic from the last boss of the Excavation Site.",nil,nil,81,nil,nil},
-[98823]={"Earthen Echo",31,24,178,0,0,0,0,{95664},nil,nil,nil,nil,nil,nil,nil,nil,nil,"Follows Elder Knowledge.",nil,nil,81,nil,{{{271766,1},{271767,1},{271719,1}}}},
+[98823]={"Earthen Echo",31,24,178,0,0,0,0,{95664},nil,nil,nil,nil,nil,nil,{{9087}},nil,nil,"Follows Elder Knowledge.",nil,nil,81,nil,{{{271766,1},{271767,1},{271719,1}}}},
 },
 npcs={
 [250686]={"Tabitha Heartweaver",nil,"H","IE/vFRN"},
 [266484]={"Morbin Lightbane",nil,"H","tFM7E9d"},
 [251001]={"Deathguard Kristof",nil,"H","HFYLE5z"},
 [11835]={"Theodore Griffs",nil,"H","tFOqE/J"},
-[15991]={"Lady Dena Kennedy",nil,"A","oC6fFCDoC2UFAs"},
+[15991]={"Lady Dena Kennedy",nil,"A","oC2UFAs"},  -- Stormwind 69.0, 29.0 (QuestieDB 68.0, 28.9; a second spot at 64, 6, the map's top edge, dropped 6 Dec)
 [265701]={"Captain Truman",nil,"A"},
 [271613]={"Unfinished Abomination",nil,"H"},
 [250657]={"Rath'mael"},
@@ -116,7 +210,7 @@ npcs={
 [250618]={"Skeleton"},
 [265003]={"Thom Filch",nil,"A"},
 [264943]={"Afadra Dunwall",nil,"A"},
-[264936]={"Earthseer Farsen",nil,"A"},
+[264936]={"Earthseer Farsen",nil,"A","NDd9Eiz"},  -- (Dun Morogh 64.8, 58.4: AllTheThings' Forever data, 6 Dec)
 [265002]={"Ghostly Attendant",nil,"AH"},
 [261306]={"Faldrim Anvilmar"},
 [263389]={"Enraged Apparition"},
@@ -125,9 +219,36 @@ npcs={
 [268743]={"Rexxie Copperclutch",nil,"AH"},
 [247126]={"Atrexis the Grave Knight"},
 [1480]={"Caitlin Grassman",nil,"A"},
+[262465]={"Daewyn Songblade",nil,"A"},  -- (inside the Excavation Site: no spot)
+[262681]={"Ardin Grassman",nil,"A"},  -- (inside the Excavation Site: no spot)
 [246016]={"Arcanic Enigma"},
 [260326]={"Relic Guardian"},
 [264265]={"Magus Olvek",nil,"AH"},
+-- the dungeon quests' givers Classic never had (Wowhead's Forever pages, 6 Dec). No spot: Wowhead gives none for
+-- them (AllTheThings' spots join from Data/ForeverGivers.lua). The Riverglades' six get theirs at the end of
+-- this file (the zone is Forever's own).
+[20735]={"Archmage Lan'dalock",nil,"A"},  -- no spot on Wowhead
+[31439]={"Archmage Timear",nil,"A"},  -- no spot on Wowhead
+[235903]={"Ekkal",nil,"AH","iF3eDkB"},  -- 16 42, 38.8
+[236573]={"Gatekeeper Rageroar",nil,"AH","iGBTDj3"},  -- 16 42.2, 20.2
+[249853]={"Lorekeeper Nok",nil,"AH","iGBZDkg"},  -- 16 41.4, 20
+[249855]={"Unele",nil,"AH","iGCWDjO"},  -- 16 43, 18.2
+[256418]={"Krom'rosh",nil,"H"},  -- Riverglades 59.4, 45.6
+[256710]={"Tran'gul",nil,"H"},  -- Riverglades 59.4, 44
+[257558]={"Demar Brant",nil,"A"},  -- Riverglades 66.6, 81
+[257591]={"Ashe Amberhall",nil,"A"},  -- Riverglades 66.6, 81
+[258023]={"Sergeant Riftan",nil,"A"},  -- Riverglades 30.6, 49
+[258570]={"Da'grosh",nil,"H"},  -- Riverglades 33.4, 38
+[259118]={"Muln Earthfury",nil,"H","BEuUE/I"},  -- 215 33.4, 22.4
+[260271]={"Sully McCleary",nil,"A","gEBjD1Q"},  -- 15 63.4, 42.4
+[260383]={"Sergeant Ulka",nil,"H","gEOWDvs"},  -- 15 70.2, 19
+[263445]={"Mayena Earthseeker",nil,"H","BEukE9y"},  -- 215 34.8, 22
+[264074]={"Mazu'kon",nil,"H","BEveFAF"},  -- 215 32.4, 20.6
+[268425]={"Ranath Nightstride",nil,"A"},  -- no spot on Wowhead
+},
+-- things a quest ends at (WorldQuests.lua joins them since 6 Dec)
+objects={
+[611086]={"Connery's Trunk","XCM4FP6"},  -- 1436 43.4, 67.9 (AllTheThings' note)
 },
 items={
 [268535]={"Bloodied Insignia",{250689,250623,250626,250622,250624,250656,255109,255964,250627,250630,250618},nil,{11.7,5,4.2,2.7,2.3,2.3,2,1.7,1.5,1.4,0.8}},
@@ -159,7 +280,7 @@ items={
 [279869]={"Remembrance Armor"},
 [279870]={"Tarnished Locket"},
 [274289]={"Dwarven Heirloom"},
-[274268]={"Dark Iron Map"},
+[274268]={"Dark Iron Map",{6123}},  -- (the Dark Iron Spies east of Gol'Bolar; Captain Beld too, not in our data. ATT, 6 Dec)
 [281030]={"The Treaty of Understanding"},
 [279898]={"Dwarven Tome"},
 [280096]={"Tomb Robber's Gloves"},
@@ -413,3 +534,39 @@ lootAdded={
 [389]={["Bazzalan"]={251341,251362,251363,252778,252780,252781,252782,253902,253904,253906,253908,253910,253912,273003,273005,273007},["Jergosh the Invoker"]={251341,251360,251361,251363,251364,252777,252778,252781,252782,253902,253904,253906,253908,253910,253912},["Oggleflint"]={251341,251360,251362,251363,251364,252777,252778,252780,252781,252782,253902,253906,253908,253910,253912,272996,272998,272999},["Taragaman the Hungerer"]={251341,251361,251362,251363,251364,252778,252779,252780,252781,252782,253902,253904,253908,253910,253912}},
 },
 }
+
+-- The Riverglades (Forever's own zone, area 16591, map 2548) is not among the generated data's zones (Classic's),
+-- so it joins them here, its box the game's own map box (Data\ReliefZones.lua [2548]); its continent number is
+-- only read to match a capital, and it has none. Its givers' spots: world X and Y + 20000 yards, as every spawn,
+-- after the zone's letter, which is known only once it has joined.
+do
+    local D = ns.WorldQuestData
+    if D and D.zones then
+        local at
+        for i, z in ipairs(D.zones) do
+            if z[2] == 16591 then at = i - 1 end
+        end
+        if not at then
+            D.zones[#D.zones + 1] = { 2548, 16591, 1, { -9699.994, -6741.676, -6466.671, -1891.654, 0, 0, 1, 1 } }
+            at = #D.zones - 1
+        end
+        -- (and Forever's three other zones of its own with quests, the user's yes, 6 Dec: "Yes of course add them":
+        -- 297 givers stood there with nowhere to show. Boxes: UiMapAssignment's region, the game's map box. Zephra's
+        -- Isle is a world of its own (map 2991): its continent number matches no capital, so no city box takes a
+        -- spot of it; its spots are its own world's yards, read only with its own letter)
+        local have = {}
+        for _, z in ipairs(D.zones) do have[z[2]] = true end
+        for _, z in ipairs({
+            { 2482, 616, 1, { 3989.583, -4395.834, 6304.166, -922.916, 0, 0, 1, 1 } },      -- Mount Hyjal
+            { 2652, 16651, 1, { -3266.666, -25, -1900, 2025, 0, 0, 1, 1 } },                -- Shen'dralas
+            { 2521, 16593, 2991, { 1247.917, -1331.25, 4956.25, 4231.25, 0, 0, 1, 1 } },     -- Zephra's Isle
+        }) do
+            if not have[z[2]] then D.zones[#D.zones + 1] = z end
+        end
+        local letter = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"):sub(at + 1, at + 1)
+        for id, xy in pairs({ [256418]="C8bDt7", [256710]="C9PDt7", [257558]="CqiDoe", [257591]="CqiDoe", [258023]="C6tEDw", [258570]="DAREBo" }) do
+            local n = ns.ForeverQuestData.npcs[id]
+            if n then n[4] = letter .. xy end
+        end
+    end
+end

@@ -635,10 +635,10 @@ local function Update()
             local a, b = role == "lit" and (own and own[2] or STRAW) or (own and own[1] or UMBER), role == "lit" and MOONLIGHT or NIGHT
             local day = role == "lit" and 1 or deep
             for i = 1, 3 do L.color[i] = a[i] * day + (b[i] - a[i] * day) * tone / 10 end
-            -- (the Lab's night, slice 3: the zone's own sun on the lit slopes, its sky in the shade, from the game's
-            -- light tables. Nothing unless the Lab is loaded and its switch is on)
+            -- (the night, Night.lua: the zone's own sun on the lit slopes, its sky in the shade, from the game's
+            -- light tables. Nothing while the night is off or absent, as on Era)
             if ns.LabSkyTones then
-                local sLit, sShade = ns.LabSkyTones(mapID, ns.MapHourNow and ns.MapHourNow() or 12)
+                local sLit, sShade = ns.LabSkyTones(mapID, ns.MapHourNow and ns.MapHourNow() or 12, L.color, role)
                 local s = role == "lit" and sLit or sShade
                 if s then
                     for i = 1, 3 do L.color[i] = s[i] end

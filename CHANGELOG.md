@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.4.0 (2026-12-09)
+
+**One quest log, quest marks on the map, maps for Forever's nine new dungeons, and the map at night.**
+
+### The quest log
+- The quest list beside the big map, the quest panel and the tracker are one log now.
+- A quest's page shows who gives it, what it asks, where to turn it in, and the chain it belongs to.
+- A Dungeons page: each dungeon's quests, the ones to pick up before you go, and its bosses.
+- Inside a dungeon, one panel shows the bosses and what kills people there.
+- The Turned in page shows your road: each chain as one row that opens to its steps.
+- Settings has a switch to go back to the old log.
+- "Before you go", the note at the flight master and hearthstone, is gone for now.
+
+### Quest marks on the map
+- A quest you hold marks its ground on the map with hatching in its own colour. Hover it to see all of it.
+- At rest, each quest is a small tick under its place's name. The zone's own quests stand as ticks in a row at the map's top left; drag it anywhere.
+- Marks stay off the painted place names.
+- They take the place of the old quest rings, names and arrows. What you had on carries over.
+- Prefer the old look? Pick "Dots only".
+
+### Tooltips
+- The map's tooltips have a new look: quests, townsfolk, rares, chests, nodes, dungeon doors and bosses.
+- Hold Shift for the full text.
+
+### Forever
+- Maps for all nine of Forever's new dungeons, drawn to match the old ones, with their quests placed on them.
+- Unique markings for each dungeon and each quest.
+- Forever's quests filled in: givers, turn-ins, chains and objectives, for both sides.
+- Forever's dungeon entrances show on the zone and continent maps.
+
+### The map at night
+- After dusk the map shows the world's own lights: lit windows, lava, camp fires. The ground around you catches your light.
+- The campfires by the dungeons burn after dusk and warm the land round them.
+
+### Pencilled land
+- The pencil fills in land you have seen from where you stood, not only where you walked.
+- A tower past the haze shows as its drawing.
+
+### Fixes
+- Towns no longer grow outward as you pass by them. Towns are learned afresh once: each comes back the first time you come near its townsfolk.
+- The map waits a moment in a new zone before it changes size. On a flight it no longer flips back and forth along a border.
+- Undercity's scroll end shows on the Eastern Kingdoms map.
+- Gathered nodes on Forever are now kept between sessions.
+- Many small fixes to the quest log and the tracker.
+
+Waymark is about 85 MB larger unpacked, mostly new map art.
+
 ## 1.3.3 (2026-11-25)
 
 **Controller and docked-map fixes, cleaner quest data, and the world map polished.**

@@ -288,6 +288,7 @@ local function Fold(map, on, instant)
     ns.MapFace(map)
     if (collapsed and true or false) == on then return end
     collapsed = on
+    if ns.Play then ns.Play("fold", on) end   -- (the Lab's play record; no build has it)
     -- the ribbon: the map's own size and view do it, nothing folds
     if on and Cfg().ribbon and ns.MapRibbon and ns.MapRibbon(true) then
         ribboned = true

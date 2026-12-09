@@ -23,13 +23,14 @@ local RECIPE_WORDS = { Recipe = true, Pattern = true, Plans = true, Formula = tr
     Blueprint = true, Design = true, Manual = true }
 local ItemInstant = GetItemInfoInstant or (C_Item and C_Item.GetItemInfoInstant)
 
--- what each class can wear: weapon subclasses, best armour (1 cloth .. 4 plate),
--- shield, relic subclass
+-- what each class can wear: weapon subclasses, best armour (1 cloth .. 4 plate), the best before level 40
+-- (young: hunters and shamans learn mail at 40, warriors and paladins plate. The user, 6 Dec: "'I can wear' doesnt
+-- filter mail for my hunter thats under lvl 40"), shield, relic subclass
 local WEAR = {
-    WARRIOR = { w = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 15, 16, 18 }, a = 4, shield = true },
-    PALADIN = { w = { 0, 1, 4, 5, 6, 7, 8 }, a = 4, shield = true, relic = 7 },
-    HUNTER  = { w = { 0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18 }, a = 3 },
-    SHAMAN  = { w = { 0, 1, 4, 5, 10, 13, 15 }, a = 3, shield = true, relic = 9 },
+    WARRIOR = { w = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 15, 16, 18 }, a = 4, young = 3, shield = true },
+    PALADIN = { w = { 0, 1, 4, 5, 6, 7, 8 }, a = 4, young = 3, shield = true, relic = 7 },
+    HUNTER  = { w = { 0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18 }, a = 3, young = 2 },
+    SHAMAN  = { w = { 0, 1, 4, 5, 10, 13, 15 }, a = 3, young = 2, shield = true, relic = 9 },
     ROGUE   = { w = { 2, 3, 4, 7, 13, 15, 16, 18 }, a = 2 },
     DRUID   = { w = { 4, 5, 10, 13, 15 }, a = 2, relic = 8 },
     PRIEST  = { w = { 4, 10, 15, 19 }, a = 1 },
@@ -52,10 +53,13 @@ local function CanWear(classID, sub)
     if classID == 4 then
         if sub == 6 then return c.shield end
         if sub >= 7 then return c.relic == sub end
-        return sub <= c.a
+        local lvl = UnitLevel and UnitLevel("player") or 60
+        return sub <= ((c.young and lvl and lvl < 40) and c.young or c.a)
     end
     return true
 end
+
+ns.LootCanWear = CanWear   -- (the log's Dungeons page asks the same rule: OneDungeons.lua)
 
 -- Forever's bosses the game's encounter table (the dungeon map's names) calls something else: the
 -- loot is under the name players meet them by

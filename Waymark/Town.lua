@@ -16,6 +16,11 @@ local FLIGHT_ENTER, FLIGHT_LEAVE = 200, 300   -- yards
 -- two kinds of service NPC this close (150 / 250 counted the open snow south
 -- of Kharanos as a town)
 local NPC_ENTER, NPC_LEAVE, NPC_MIN = 60, 100, 2
+-- The town's edge: "not in a town" must hold this many seconds before the town is left, so a step over a
+-- sub-zone's border and back changes nothing. (The play record, 2026-12-07, Sentinel Hill: twice out and in
+-- again 8 s later, the town zoom going out and in against the player's own wheel.) Not held: your own "not a
+-- town" mark, an instance, another zone, a loading screen.
+local LEAVE_HOLD = 10
 
 local state = { inTown = false, why = "-", inCity = false }
 
@@ -86,6 +91,7 @@ end
 -- flight point (its 200 yards reach into Gold Road by the Crossroads).
 local function Learn(sub)
     if sub ~= "" and not IsZoneName(sub) and Towns().marked[sub] == nil and not IsInInstance() then
+        if ns.Play and not Towns().learned[sub] then ns.Play("learned", sub, false) end   -- (the Lab's play record)
         Towns().learned[sub] = true
     end
 end
@@ -109,7 +115,15 @@ local function Detect()
         n, found, ready = ns.TownServicesNear(mapID, px, py, state.inTown and NPC_LEAVE or NPC_ENTER)
     end
     if n >= NPC_MIN then
-        Learn(sub)
+        -- Learned only inside the entering distance. While in town the count above reaches the leaving
+        -- distance, and that taught the sub-zones next to a town one after another: the town crept outward.
+        -- (The play record, 2026-12-06: Stendel's Pond learned from Sentinel Hill, its innkeeper 99 yards off;
+        -- The Dead Acre, Lake Everstill and The Long Wash lay in the saved list the same way.)
+        -- (the second count only where Learn could take the place at all: not every 2 s on a zone's own name)
+        if not state.inTown or (sub ~= "" and not IsZoneName(sub)
+                                and ns.TownServicesNear(mapID, px, py, NPC_ENTER) >= NPC_MIN) then
+            Learn(sub)
+        end
         return true, "service NPCs: " .. found
     end
     if ready then
@@ -135,8 +149,28 @@ function ns.UpdateTown(force)
     if not ok then inTown, why = false, "error: " .. tostring(inTown) end
     local okCity, inCity = pcall(InCapital)
     inCity = okCity and inCity or false
+    -- the town's edge (LEAVE_HOLD): a "no" in the same zone waits; a "yes" in the meantime and nothing changed
+    local zone = GetRealZoneText and GetRealZoneText() or ""
+    if inTown then
+        -- (the Lab's play record: left and back within the wait; no build has it)
+        if state.leftAt and ns.Play then ns.Play("held", GetTime() - state.leftAt, state.leftWhy, why) end
+        state.leftAt, state.leftWhy, state.zone = nil, nil, zone
+    elseif state.inTown and state.zone == zone and why ~= "marked: not a town" and why ~= "in an instance" then
+        if not state.leftAt then state.leftAt, state.leftWhy = GetTime(), why end
+        if GetTime() - state.leftAt < LEAVE_HOLD then
+            inTown, why = true, state.why
+        else
+            state.leftAt, state.leftWhy = nil, nil
+        end
+    else
+        state.leftAt, state.leftWhy = nil, nil
+    end
     local changed = force or inTown ~= state.inTown
     local viewChanged = changed or inCity ~= state.inCity
+    -- (the Lab's play record: "in a town" or "in a capital" changed; no build has it)
+    if ns.Play and ((inTown and true or false) ~= state.inTown or inCity ~= state.inCity) then
+        ns.Play("town", state.inTown, inTown and true or false, why, state.inCity, inCity)
+    end
     state.inTown, state.why, state.inCity = inTown and true or false, why, inCity
     if changed and ns.UpdateProfile then ns.UpdateProfile() end
     -- town or city view's own pin sizes (ns.PinScale) and townsfolk list
@@ -164,10 +198,12 @@ function ns.MarkTown(value)  -- true = town, false = not a town, nil = automatic
     if sub == "" then return end
     Towns().marked[sub] = value
     if value == nil then Towns().learned[sub] = nil end
+    state.leftAt, state.zone = nil, nil  -- (your own choice is answered at once: no wait at the edge)
     ns.UpdateTown()
 end
 function ns.ForgetLearnedTowns()
     wipe(Towns().learned)
+    state.leftAt, state.zone = nil, nil  -- (as MarkTown: at once)
     ns.UpdateTown()
 end
 function ns.TownStatus() return state.inTown, state.why end
@@ -206,16 +242,21 @@ function ns.SetupTown()
     -- capitals are learned again the moment you rest there; marks are kept)
     local towns = Towns()
     -- (and again once resting stopped teaching: it had taught capitals' gates)
-    if (towns.learnedVersion or 1) < 3 then
+    -- (and again, 2026-12-07: towns had been learned at the leaving distance and crept into the sub-zones
+    -- next to them. A town is learned again the moment you come within 60 yards of two kinds of service NPC)
+    if (towns.learnedVersion or 1) < 4 then
         wipe(towns.learned)
-        towns.learnedVersion = 3
+        towns.learnedVersion = 4
     end
     local f = CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
                          "ZONE_CHANGED_NEW_AREA", "PLAYER_UPDATE_RESTING" }) do
         f:RegisterEvent(e)
     end
-    f:SetScript("OnEvent", function() ns.UpdateTown() end)
+    f:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_ENTERING_WORLD" then state.zone = nil end  -- (a loading screen: nothing held)
+        ns.UpdateTown()
+    end)
     -- walking up to a flight point or vendors fires no event: check every 2 s
     local elapsed = 0
     f:SetScript("OnUpdate", function(_, dt)

@@ -177,6 +177,13 @@ local function EditNote(instanceID, name)
 end
 
 -- { floor (OpenMap's index), x, y } or nil
+-- (the dungeon panel: every name of a dungeon with its kind, as the list has them; your own note on a boss, read
+-- or, with `edit`, written)
+function ns.DungeonNames(instance) return Encounters(instance) end
+function ns.DungeonOwnNote(instance, name, edit)
+    if edit then return EditNote(instance, name) end
+    return Note(instance, name)
+end
 local function Spot(instanceID, name)
     local mine = ns.db.bossSpots[instanceID]
     if mine and mine[name] ~= nil then return mine[name] or nil end
@@ -288,6 +295,7 @@ local function Layout()
     -- (canvas units; screen y points up, picture y down)
     canvas:SetPoint("CENTER", overlay, "CENTER", -centerX, centerY)
     if ResizeMarkers then ResizeMarkers(k) end
+    if ns.DungeonObjectsZoom then ns.DungeonObjectsZoom() end  -- (a map of ours: the givers' icons keep the zone maps' size)
     return k
 end
 
@@ -303,6 +311,22 @@ local function OverRim(b)
 end
 
 local function PlaceSteps(show)
+    -- (in the world map's window: at the floor's count after the map's title, as children of the window's bar,
+    -- where its other buttons take their clicks. They stood at the top middle, on the frame's edge and under the
+    -- bar: the user, 1 Dec, "Not working", and after a first mend that lifted them over the bar, "They still dont
+    -- work, They also hit the top of the frame." What took their clicks there was never recorded. WorldPanel.lua)
+    local fl = show and ns.WorldFloorsAnchor and ns.WorldFloorsAnchor()
+    if fl then
+        for i, b in ipairs({ prevBtn, nextBtn }) do
+            if b:GetParent() ~= fl then b:SetParent(fl) end
+            b:SetFrameStrata(fl:GetFrameStrata())     -- (b: our own floor arrow, in our own bar's layer)
+            b:SetFrameLevel(fl:GetFrameLevel() + 2)   -- (the same arrow)
+            b:ClearAllPoints()
+            if i == 1 then b:SetPoint("RIGHT", fl, "LEFT", 0, 0) else b:SetPoint("LEFT", fl, "RIGHT", 0, 0) end
+            b:Show()
+        end
+        return
+    end
     local h = ns.ZoneHeader
     local onHeader = show and h and ns.IsShown("zoneName") and h:IsShown()
     local parent = onHeader and h or floorText:GetParent()
@@ -349,6 +373,7 @@ end
 
 ShowFloor = function()
     local f = floors[floorIndex]
+    if ns.Play then ns.Play("floor", floorIndex, manualFloor) end   -- (the Lab's play record; no build has it)
     shownDocked = ns.Docked and ns.Docked() or false
     for _, tex in ipairs(tiles) do tex:Hide() end
     if f.tiles then
@@ -400,6 +425,13 @@ ShowFloor = function()
     end
     if ns.UpdateZoneName then ns.UpdateZoneName() end
     PlaceSteps(count > 1)
+    -- (the world map's window names the dungeon and counts its floors in its own title: told when either changes,
+    -- a frame later, since this may run inside the log's own redraw)
+    local said = tostring(shownInstance) .. ":" .. tostring(name) .. counter
+    if overlay.barTitle ~= said then
+        overlay.barTitle = said
+        C_Timer.After(0, function() if ns.WorldPanelChanged then ns.WorldPanelChanged() end end)
+    end
     floorText.shade(split and floorText:GetText() ~= "")
     floorCount.shade(false)  -- (none under the count, the user: its outline is enough)
 end
@@ -416,16 +448,103 @@ local markerByName = {}  -- [boss name] = its marker on this floor
 
 -- this run's kills, kept in the saved variables so a /reload or a death and
 -- run back keeps them; a new run (another dungeon, or an hour outside) clears them
-local function Run() return ns.db.dungeonRun end
+-- (an hour outside and the run is over: its kills go, wherever they are read. Until 1 Dec they went only when you
+-- next walked into a dungeon, so a dungeon looked at from its door two days later still had every boss struck.
+-- The user: "i did this dungeon 2 days ago, pretty sure its reset by now. Strikes should be gone". The hour is
+-- UpdateRun's own, RUN_TIMEOUT below)
+local function Run()
+    local r = ns.db.dungeonRun
+    if r.id and (r.leftAt or 0) > 0 and time() - r.leftAt > 3600 and not IsInInstance() then
+        r.id, r.kills, r.copy, r.leftAt = nil, {}, nil, 0
+    end
+    return r
+end
 local function Kills() return Run().kills end
 -- (a dungeon looked at from outside isn't this run's)
 local function KilledHere(name)
     return Run().id == (shownInstance or listInst) and Kills()[name:lower()] or false
 end
+-- (for the dungeon panel, DungeonPanel.lua: is this boss dead this run, in THIS dungeon. Through Run(), so a
+-- run an hour over is over there too)
+function ns.DungeonKilled(instance, name)
+    local r = Run()
+    return (r.id == instance and r.kills and r.kills[name:lower()]) and true or false
+end
 
 local placing = false  -- /bfi bosses place: a click on the map puts the picked boss there
 local picked           -- the boss a click places
 local UpdateList       -- (the list, further down)
+
+-- One boss, one tooltip: his skull and the book's numbered ring on it (Notebook.lua) both say it here, in our glass
+-- (One log on; OneLog.lua's ns.GlassTip). The user picked it from mockups/tooltips/other-tips-1.jpg (row 6, A),
+-- 5 Dec: "Go with that one for the slips on bosses and dangers marks, thats fine." His name in Felipa, copper, as the
+-- dungeon panel writes it; "Rare", "Friendly", "Defeated" faint under it; the book's line in the hand's red; the
+-- dangers with him, the quests he drops for, your own note and the clicks only with Shift.
+-- host: the frame pointed at (its click, menu and Shift-click stay its own); name: the boss's (markerByName's), nil
+-- for a ring on no boss; n, text: the book's note there (nil for a skull: looked up, the note whose mark is on him);
+-- hints: the host's clicks. False: the glass is not to be had, the caller says it as before.
+local GLASS_FELIPA = ns.MEDIA .. "Fonts\\Felipa-Regular.ttf"
+local GLASS_HAND = ns.MEDIA .. "Fonts\\NothingYouCouldDo.ttf"
+local function OverlayMapID()
+    local area = overlay and overlay:GetParent()
+    local map = area and (area.GetMapID and area or area:GetParent())
+    return map and map.GetMapID and map:GetMapID() or nil
+end
+ns.DungeonZoneMapID = OverlayMapID   -- (the zone the dungeon map lies on: its light in the glass, Dangers.lua too)
+function ns.DungeonBossGlass(host, name, n, text, hints)
+    if not (ns.OneLog and ns.OneLog() and ns.GlassTip and host) then return false end
+    local inst = shownInstance
+    local m = name and markerByName[name]
+    if m and n == nil and ns.FoundNoteAt then
+        -- (a skull: the book's note whose mark is on him, not a neighbour's ring near by)
+        local f = floors and floors[floorIndex]
+        local fn, ft, vx, vy = ns.FoundNoteAt(inst, f and f.index, m.bx, m.by)
+        if fn and vx and select(4, ns.DungeonBossAt(vx, vy)) == name then n, text = fn, ft end
+    end
+    local shift = IsShiftKeyDown()
+    local rows = {}
+    local head = m and { text = m.bossName or name, font = GLASS_FELIPA, size = 16, c = "copper", plain = true, dia = false }
+    local state = {}
+    if m and m.kind then state[#state + 1] = m.kind == "rare" and "Rare" or "Friendly" end
+    if m and m.killed then state[#state + 1] = "Defeated" end
+    if #state > 0 then rows[#rows + 1] = { text = table.concat(state, "  \194\183  "), c = "faint", at = "left", size = 10.5 } end
+    local said = text and (text:gsub("~", "")) or nil
+    if n and said and said ~= "" then
+        rows[#rows + 1] = { text = n .. ".  " .. said, font = GLASS_HAND, size = 14, c = "hand", at = "left", wrap = true }
+    end
+    -- Shift's: the dangers with him (not when he is dead), the one at the book's mark, his quests, your note, the clicks
+    local more, seen = {}, {}
+    if name and not (m and m.killed) and ns.DangersBossRows then ns.DangersBossRows(inst, name, said, more, seen) end
+    if n and ns.DangersNoteRows then ns.DangersNoteRows(n, more, seen) end
+    -- (his quests: shown at once, not under Shift. The user, 6 Dec: "i think we can afford the quest title not hiding
+    -- under shift for bosses". "Drops Head of Arugal" faint, then the quest's own row as the quest pins draw it: its
+    -- "!" or "?", the level, the name in the quests' gold; a quest our data does not know: its line, the name in gold)
+    local t = name and ns.DungeonBossQuests and ns.DungeonBossQuests[inst]
+    for line in ((t and t[name]) or ""):gmatch("[^\n]+") do
+        local drop, quest = line:match("^(.-):%s*(.+)$")
+        local id = quest and ns.QuestIdByName and ns.QuestIdByName(quest)
+        if id and ns.GlassQuestRow then
+            rows[#rows + 1] = { text = drop, c = "faint", at = "left", wrap = true, gap = 3 }
+            local st = ns.GlassQuestState and ns.GlassQuestState(id) or nil
+            rows[#rows + 1] = ns.GlassQuestRow(id, st, quest, st == "done" or nil)
+        else
+            rows[#rows + 1] = { text = drop and (drop .. ": |cffffd100" .. quest .. "|r") or line, c = "soft", at = "left", wrap = true, gap = 3 }
+        end
+    end
+    local note = name and Note(inst, name)
+    if note then more[#more + 1] = { text = note, c = NOTE_COLOR, at = "left", wrap = true } end
+    local lines = ns.HintLines and ns.HintLines(hints or {}) or {}
+    for i, h in ipairs(lines) do more[#more + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil } end
+    if shift then
+        for i, r in ipairs(more) do
+            if i == 1 then r.gap = math.max(r.gap or 0, 4) end
+            rows[#rows + 1] = r
+        end
+    end
+    if not head and #rows == 0 then return false end
+    return ns.GlassTip(host, { kind = "boss", head = head, rows = rows, shift = #more > 0 and not shift, map = OverlayMapID(),
+                               scale = ns.GlassTipScale and ns.GlassTipScale(host) or 1 })
+end
 
 local function Marker(i)
     local m = bossMarkers[i]
@@ -500,6 +619,22 @@ local function Marker(i)
         self.anchor:SetPoint("CENTER", canvas, "TOPLEFT", sx / s - canvas:GetLeft(), sy / s - canvas:GetTop())
     end)
     m:SetScript("OnEnter", function(self)
+        if ns.OneLog and ns.OneLog() and ns.GlassTip then
+            local note = Note(shownInstance, self.name)
+            local hints = { placing and self.ours and { "Click", "pick it" } or nil,
+                            placing and self.ours and { "Drag", "move it" } or nil,
+                            not placing and { "Shift-click", note and "your note" or "add a note" } or nil,
+                            { "Right-click", "its menu" } }
+            ns.ShiftRefresh(self, self:GetScript("OnEnter"))
+            local ok, done = pcall(ns.DungeonBossGlass, self, self.name, nil, nil, hints)
+            if ok and done then
+                self.glass = true
+                if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+                UpdateList(self.name)
+                return
+            end
+            if not ok then ns.Log("The boss's glass tooltip failed, using the game's:", tostring(done)) end
+        end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(self.bossName)
         if self.kind then GameTooltip:AddLine(self.kind == "rare" and "Rare" or "Friendly", unpack(KIND_COLOR[self.kind])) end
@@ -515,8 +650,13 @@ local function Marker(i)
         GameTooltip:Show()
         UpdateList(self.name)
     end)
-    m:SetScript("OnLeave", function()
+    m:SetScript("OnLeave", function(self)
         GameTooltip:Hide()
+        if self and self.glass then
+            self.glass = nil
+            if ns.GlassTipHide then ns.GlassTipHide(self) end
+            if ns.PaperNoteHide then ns.PaperNoteHide() end   -- (a danger at his note's mark lit while he was pointed at)
+        end
         UpdateList()
     end)
     m:SetScript("OnMouseUp", function(self, button)
@@ -541,6 +681,20 @@ local function Marker(i)
     return m
 end
 
+-- The killed boss's red X. It was 1.9 x the marker (s: 22 picture px times the map's scale, held between 14 and 26
+-- on screen), from when a boss was a numbered badge: past the ring, plain to see. On a painted skull that is up to
+-- 49 px over a skull of 30 x the scale (43 px in the user's window): on the Hall of Thanes it covered three of the
+-- Reliquary's niches. The user, 6 Dec: "X over the bosses skull is too large aswell tbh". In the Lab (the dungeon
+-- maps' switch, Lab/DungeonMaps.lua) the X over a skull is sized by that skull: 0.65 of its 30 px cut, so it crosses
+-- the painted medallion (about 16 x 19 picture px) and stops at its edge, at any zoom. A badge keeps the old X;
+-- without the Lab, every X is as before.
+local X_OF_SKULL = 0.65
+function ns.KilledXSize(s, sk)
+    local lab = ns.DungeonMapsCfg and ns.DungeonMapsCfg().on
+    if lab and sk then return sk * X_OF_SKULL end
+    return s * 1.9
+end
+
 -- sized in the picture's own pixels, so the X shrinks and grows with the map; our badges kept readable
 local MARKER_PX = 22
 local function ResizeMarker(m, k)
@@ -551,7 +705,8 @@ local function ResizeMarker(m, k)
     local sk = (ns.DUNGEON_SKULL_PX or 30) * k
     m.sk = sk
     m.skull:SetSize(sk * (m.lit and 1.1 or 1), sk * (m.lit and 1.1 or 1))
-    m.done:SetSize(s * 1.9, s * 1.9)                       -- (past the ring: crossed out, plain to see)
+    local x = ns.KilledXSize(s, m.skull:IsShown() and sk or nil)
+    m.done:SetSize(x, x)
     for k, g in ipairs(m.glows) do g:SetSize(math.max(s, sk) * (1.5 - k * 0.25), math.max(s, sk) * (1.5 - k * 0.25)) end
     local font, size, flags = m.num:GetFont()
     local want = math.floor(s * 0.62 + 0.5)
@@ -880,9 +1035,10 @@ end
 
 -- a boss's menu (its marker or its name in the list): your note, killed, the found notes'
 -- note at its spot; placing: its spot taken off
-local function BossMenu(name)
+-- (first: a line to lead with, from the dungeon panel's boss row: "its place on the map", DungeonPanel.lua)
+local function BossMenu(name, first)
     if not (name and ns.QuillMenu) then return end
-    local items = {}
+    local items = { first }
     items[#items + 1] = { Note(shownInstance, name) and "your note on it" or "a note on it", function() EditNote(shownInstance, name) end }
     if Run().id == shownInstance then
         local key = name:lower()
@@ -920,7 +1076,7 @@ function ns.DungeonBossAt(x, y)
         end
     end
 end
-function ns.DungeonBossMenu(name) BossMenu(name) end
+function ns.DungeonBossMenu(name, first) BossMenu(name, first) end
 
 -- right-click on a thing on the dungeon map (Controls.lua): its menu, true when there was one. A
 -- note's ring sits on its boss's skull: the quill out, the ring's menu (the boss's at its end); else
@@ -1123,6 +1279,7 @@ end
 -- (lit: the boss under the mouse, in the list or on the map)
 UpdateList = function(lit)
     if not list then return end
+    lit = lit or list.lentLog or list.lent   -- (a boss the log's Dungeons page or the dungeon panel lights: ns.DungeonBossLight)
     -- (the one hovered: lit, and its skull a little bigger)
     for _, m in pairs(markerByName) do
         m.lit = m.name == lit
@@ -1131,7 +1288,10 @@ UpdateList = function(lit)
     end
     if listSlip.moving then return end                    -- (being dragged: as it is until let go)
     local c = Cfg()
-    local free = c.bossListAt and true or false           -- unpinned from the map
+    -- (the dungeon panel on, DungeonPanel.lua, a bench switch: the list is in that panel; here the count alone
+    -- stays on the map, and no slip unfolds from it or stands unpinned. New replaces old. Not while placing bosses)
+    local inPanel = ns.DungeonPanelOn and ns.DungeonPanelOn() and not placing and true or false
+    local free = c.bossListAt and not inPanel and true or false   -- unpinned from the map
     local onMap = shownInstance and canvas:IsShown() and true or false
     if shownInstance then c.bossListInst = shownInstance end
     listInst = (not shownInstance and free) and (ListHere() or c.bossListInst) or nil
@@ -1139,7 +1299,10 @@ UpdateList = function(lit)
     local names, kind = {}, {}
     if inst then names, kind = Encounters(inst) end
     -- (on the docked small square too, since 2026-11-14: a count is small enough there, where a list never was)
-    if not (c.bossList and #names > 0 and (onMap or free)) then
+    -- (the dungeon panel up: the count's one job, bringing it out, is done; it stands aside till the panel goes. The
+    -- user, 6 Dec: "Only purpose would be to open the danges/bosses panel now. Maybe no use showing if the panel is open?")
+    local panelUp = inPanel and ns.DungeonPanelShown and ns.DungeonPanelShown() or false
+    if panelUp or not (c.bossList and #names > 0 and (onMap or free)) then
         list:Hide()
         listSlip:Hide()
         return
@@ -1151,7 +1314,7 @@ UpdateList = function(lit)
             if KilledHere(name) then killed = killed + 1 end
         end
     end
-    local folded = not (placing or free or c.bossListOpen or listHover)
+    local folded = inPanel or not (placing or free or c.bossListOpen or listHover)
     listTitle.text:SetText(placing and "PLACING" or "BOSSES")
     listTitle.text:SetTextColor(unpack(placing and G_RED or G_SOFT))
     listTitle.count:SetText(killed .. " of " .. bosses)
@@ -1254,7 +1417,10 @@ UpdateList = function(lit)
         else
             -- (18 down, not 8: the map's own border frame takes the mouse along the top edge, and the count and
             -- the "!" beside it had their top under it: the user, 2026-11-14, "hitbox on them are not all the way up")
-            list:SetPoint("TOPLEFT", overlay, "TOPLEFT", 6, -18)
+            -- (in the world map's window the map's name is lettered on this corner: under it. The user, 1 Dec:
+            -- "Bosses list sits under the zone title")
+            local down = ns.WorldTitleFoot and ns.WorldTitleFoot(overlay) or 18
+            list:SetPoint("TOPLEFT", overlay, "TOPLEFT", 6, -math.max(18, down))
         end
         -- (its full size at any map size: shrunk with a small map its letters and the "!" beside it went jagged)
         list:SetScale(1)
@@ -1305,6 +1471,17 @@ UpdateList = function(lit)
 end
 
 RefreshNotes = function() UpdateList() end
+-- (the dungeon panel's switch or its put away, DungeonPanel.lua: the count and the slip think again)
+function ns.DungeonListRefresh() UpdateList() end
+-- (the dungeon panel, DungeonPanel.lua: a danger pointed at or open there that lies at a boss lights his skull,
+-- as pointing at his name in the list does; nil lets go. Kept on the list's frame: no new local here. `fromLog`: the
+-- quest log's Dungeons page (OneDungeons.lua) asks in its own slot, so the panel's ticks never put it out)
+function ns.DungeonBossLight(name, fromLog)
+    local k = fromLog and "lentLog" or "lent"
+    if not list or list[k] == name then return end
+    list[k] = name
+    UpdateList()
+end
 
 local function CreateList(parent)
     list = CreateFrame("Frame", nil, parent)
@@ -1463,6 +1640,11 @@ local function CreateList(parent)
     listTitle:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     listTitle:SetScript("OnClick", function(_, button)
         GameTooltip:Hide()
+        -- (the dungeon panel on: a click on the count brings that panel out with its Bosses open; its menu there)
+        if ns.DungeonPanelOn and ns.DungeonPanelOn() and not placing then
+            if button == "RightButton" then ns.DungeonPanelMenu() else ns.DungeonPanelOut(true) end
+            return
+        end
         if button == "RightButton" then ListMenu() return end
         if Cfg().bossListAt then return end   -- (unpinned: the slip is open elsewhere; its menu brings it back)
         Cfg().bossListOpen = not Cfg().bossListOpen or nil   -- (kept open, or back to opening under the pointer)
@@ -1475,14 +1657,8 @@ local function CreateList(parent)
             listHover = true
             UpdateList()
         end
-        GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT")
-        GameTooltip:AddLine("Bosses")
-        -- (its explanation only while Shift is held, as the hints are: the name says enough, and the tooltip
-        -- sat large over the map each time the pointer came to open the slip. The user, 2026-11-15)
-        ns.ShiftLines(self, { "Bosses in kill order, then rares. Ticked when killed this run. A ringed number has a found note." })
-        ns.Hints({ not Cfg().bossListAt and { "Click", Cfg().bossListOpen and "fold the list again" or "keep the list open" } or nil,
-                   { "Right-click", Cfg().bossListAt and "put the list back on the map" or "unpin the list from the map" } })
-        GameTooltip:Show()
+        -- (no tooltip: it said "Bosses" over a head that says BOSSES. The user, 1 Dec, with a shot of it: "Its
+        -- tooltip is redundant too". Its clicks: a click keeps the list open, a right-click is its menu)
     end)
     listTitle:SetScript("OnLeave", function() GameTooltip:Hide() end)
     list.lucky = listSlip:CreateFontString(nil, "OVERLAY")   -- (the one line still in a hand: the wanderer's aside)
@@ -2229,14 +2405,25 @@ local function CreateOverlay(map)
     nextBtn:SetText(">")
     nextBtn:SetPoint("LEFT", floorText, "RIGHT", 6, 0)
     nextBtn:SetScript("OnClick", function() Step(1) end)
+    -- (no tooltip: an arrow beside "1 / 3" says what it does. The user, 1 Dec: "Disable this tooltip (previous
+    -- floor, next floor). Just add a little glow upon hover on them instead." The tooltip's scripts had also
+    -- replaced the button's own hover colour: both now)
     for _, b in ipairs({ prevBtn, nextBtn }) do
+        b.glow = b:CreateTexture(nil, "BACKGROUND")
+        b.glow:SetTexture(ns.MEDIA .. "World\\WorldPool")
+        b.glow:SetBlendMode("ADD")
+        b.glow:SetVertexColor(1, 0.85, 0.55, 0.35)
+        b.glow:SetPoint("CENTER", 0, 0)
+        b.glow:SetSize(30, 26)
+        b.glow:Hide()
         b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:AddLine(self == prevBtn and "Previous floor" or "Next floor")
-            ns.Hints({ { "Shift-wheel on the map", "the floors too" } })
-            GameTooltip:Show()
+            self.Paint(true)
+            self.glow:Show()
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnLeave", function(self)
+            self.Paint(false)
+            self.glow:Hide()
+        end)
     end
 
     -- Map / Minimap switch, top left (the gear and toggle buttons are top right)
@@ -2315,6 +2502,10 @@ local function CreateOverlay(map)
     overlay:HookScript("OnShow", function() if ns.UpdateZoneName then ns.UpdateZoneName() end end)
     overlay:HookScript("OnHide", function()
         PlaceSteps(false)  -- (off the header, back with the floor text)
+        if overlay.barTitle then   -- (the world map's window: its title is the zone's again)
+            overlay.barTitle = nil
+            C_Timer.After(0, function() if ns.WorldPanelChanged then ns.WorldPanelChanged() end end)
+        end
         if ns.UpdateZoneName then ns.UpdateZoneName() end
     end)
     overlay:Hide()
@@ -2340,7 +2531,8 @@ local function EndPreview()
     ns.UpdateDungeon()
 end
 ns.EndDungeonPreview = EndPreview
-function ns.DungeonPreviewing() return preview ~= nil end
+-- (and which: the log's Dungeons tab ends only the preview it opened itself, OneDungeons.lua)
+function ns.DungeonPreviewing() return preview ~= nil, preview end
 
 function ns.PreviewDungeon(id)
     if not overlay then return end
@@ -2412,12 +2604,36 @@ local function EntrancesOn(mapID)
             out[#out + 1] = { id = id, x = x, y = y }
         end
     end
-    for id in pairs(ns.ForeverQuestData and ns.ForeverQuestData.entrances or {}) do
-        if ns.LearnedEntrance then Add(id, ns.LearnedEntrance(id)) end
+    -- (a door of Forever's on more than one map: its spots on other maps (ForeverQuestData.entranceAlso, the Ruins of
+    -- Lordaeron's on Tirisfal's as well as on Undercity's), and on a continent through the world, as the game's own
+    -- doors are. The user, 6 Dec: "My cursor location is the dungeon entrance for ruins of lord. Can you place it there
+    -- in the continent view too, not only on the UC map?")
+    local also = ns.ForeverQuestData and ns.ForeverQuestData.entranceAlso or {}
+    local function Place(id)
+        local spots = {}
+        for _, s in ipairs(also[id] or {}) do spots[#spots + 1] = s end
+        if ns.LearnedEntrance then
+            local m, x, y = ns.LearnedEntrance(id)
+            if m then spots[#spots + 1] = { m, x, y } end
+        end
+        for _, s in ipairs(spots) do
+            if s[1] == mapID then return Add(id, s[1], s[2], s[3]) end
+        end
+        if not (wide and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return end
+        for _, s in ipairs(spots) do
+            local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, s[1], CreateVector2D(s[2], s[3]))
+            if ok and cont and world then
+                local ok2, _, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, world, mapID)
+                if ok2 and pos then
+                    local x, y = pos:GetXY()
+                    if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return Add(id, mapID, x, y) end
+                end
+            end
+        end
     end
-    for id in pairs(WaymarkDB and WaymarkDB.entrances or {}) do
-        if ns.LearnedEntrance then Add(id, ns.LearnedEntrance(id)) end
-    end
+    for id in pairs(ns.ForeverQuestData and ns.ForeverQuestData.entrances or {}) do Place(id) end
+    for id in pairs(WaymarkDB and WaymarkDB.entrances or {}) do Place(id) end
+    for id in pairs(also) do Place(id) end
     -- entrances on one spot (Blackrock Mountain's four): side by side, so each can be clicked
     -- (on a continent the spot and the step are smaller, as its doors are)
     local near, step = wide and 0.004 or 0.012, wide and 0.006 or 0.014
@@ -2466,7 +2682,8 @@ local function BookLines(id)
         elseif q.state == "done" then
             GameTooltip:AddDoubleLine(name, "done", 0.55, 0.55, 0.55, 0.55, 0.55, 0.55)
         else
-            GameTooltip:AddDoubleLine(name, "not taken", 0.8, 0.8, 0.8, 0.55, 0.55, 0.55)
+            local inside = type(q.quest) == "number" and ns.DungeonQuestInside and ns.DungeonQuestInside(id, q.quest)
+            GameTooltip:AddDoubleLine(name, inside and "found inside" or "not taken", 0.8, 0.8, 0.8, 0.55, 0.55, 0.55)
         end
     end
     return true
@@ -2518,7 +2735,57 @@ local function EntranceInfo(id)
 end
 ns.DungeonEntranceInfo = EntranceInfo
 
+-- The door's tooltip in our glass (One log on; the Lab's drawer, OneLog.lua's ns.GlassTip): the dungeon panel's
+-- dusty red rule, the dungeon's name with "Dungeon" or "Raid" at its right, the found notes' quests as our quest pins'
+-- rows with their state at the right. The user, 5 Dec, of mockups/tooltips/other-tips-1.jpg (row 4, B): "dungeon gets
+-- the red rule one yes." No level range: the entrances' data has none. The clicks only with Shift.
+local function DoorGlass(pin)
+    local id = pin.info.id
+    local e = EntranceInfo(id)
+    local shift = IsShiftKeyDown()
+    local rows = { { text = e[1], c = "soft", at = "left", size = 13, right = e[2] and "Raid" or "Dungeon", rightC = "faint" } }
+    local qs = ns.NotebookQuests and ns.NotebookQuests(id)
+    for _, q in ipairs(qs or {}) do
+        local ok, pv = pcall(ns.QuestPreview or error, q.quest)
+        -- (one taken in there: "found inside", not "not taken". The user, 6 Dec, the Hall of Thanes' door)
+        local inside = not q.state and type(q.quest) == "number" and ns.DungeonQuestInside
+            and ns.DungeonQuestInside(id, q.quest)
+        rows[#rows + 1] = ns.GlassQuestRow(q.quest, q.state, ok and pv and pv.name or q.who or ("quest " .. tostring(q.quest)),
+            inside and "found inside" or true)
+    end
+    local map = pin:GetMap()
+    local hints = {}
+    if map == WorldMapFrame then
+        if qs then hints[1] = { "Click", "the found notes" } end
+    else
+        local has = OpenMapFloors(id)
+        if not has then rows[#rows + 1] = { text = "No map for this dungeon.", c = "faint", at = "left", gap = 2 } end
+        if has then hints[#hints + 1] = { "Click", "its map" } end
+        if qs then hints[#hints + 1] = { "Shift-click", "the found notes" } end
+    end
+    hints[#hints + 1] = { "Right-click", "its menu" }   -- (as ns.PinHints)
+    local lines = ns.HintLines and ns.HintLines(hints) or {}
+    if shift then
+        for i, h in ipairs(lines) do rows[#rows + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil } end
+    end
+    ns.ShiftRefresh(pin, function(p) p:OnEnter() end)
+    return ns.GlassTip(pin, { kind = "door", rule = "dungeon", rows = rows, shift = #lines > 0 and not shift,
+                              map = map and map.GetMapID and map:GetMapID(), scale = ns.GlassTipScale and ns.GlassTipScale(pin) or 1 })
+end
+local doorGlassFailed
+
 function BFIDungeonPinMixin:OnEnter()
+    if ns.OneLog and ns.OneLog() and ns.GlassTip and ns.GlassQuestRow then
+        local ok, done = pcall(DoorGlass, self)
+        if ok and done then
+            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            return
+        end
+        if not ok and not doorGlassFailed then
+            doorGlassFailed = true
+            ns.Log("The door's glass tooltip failed, using the game's:", tostring(done))
+        end
+    end
     local e = EntranceInfo(self.info.id)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(e[1])
@@ -2538,7 +2805,10 @@ function BFIDungeonPinMixin:OnEnter()
     GameTooltip:Show()
 end
 
-function BFIDungeonPinMixin:OnLeave() GameTooltip:Hide() end
+function BFIDungeonPinMixin:OnLeave()
+    GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
+end
 -- the map wires a pin's mouse-over to these (see Pin.xml)
 BFIDungeonPinMixin.OnMouseEnter = BFIDungeonPinMixin.OnEnter
 BFIDungeonPinMixin.OnMouseLeave = BFIDungeonPinMixin.OnLeave
@@ -2709,6 +2979,48 @@ local function InDungeon()
     return inInstance and (kind == "party" or kind == "raid")
 end
 
+-- A flight along a zone's border. Lakeshire to Sentinel Hill flies over the river between Elwynn and Duskwood: the
+-- shown map changed 22 times in 85 s, there and back, 0 to 13 s apart (the play record, 8 Dec; the user: "the map
+-- constantly flips back and forth between elwyn and darkshire, since it flies right on the border over the river").
+-- On a flight the map goes on to a new zone at once, as ever; back to the zone it just left only once you have been
+-- in it FL.hold seconds, or have landed. On foot nothing waits. (luajit tools/play_record.lua --test runs this block.)
+local FL = { hold = 15 }
+function FL.Free(map)  -- may the map follow you at all right now (as the map's own handler below asks)
+    return map:IsShown() and not InDungeon() and not preview and not (ns.Browsing and ns.Browsing())
+end
+function FL.Follow(map, ripe)  -- ripe: no wait (a loading screen, or the wait has run out)
+    local to, shown = MapUtil.GetDisplayableMapForPlayer(), map:GetMapID()
+    if not to then return end
+    local flying = UnitOnTaxi and UnitOnTaxi("player") or false
+    if to == shown then
+        -- (the Lab's play record: back in the shown zone before the wait ran out; no build has it)
+        if FL.to and ns.Play then ns.Play("mapheld", GetTime() - FL.since, FL.to, shown) end
+        FL.to = nil
+    elseif flying and not ripe and to == FL.left then
+        if FL.to ~= to then
+            FL.to, FL.since, FL.n = to, GetTime(), (FL.n or 0) + 1
+            local n = FL.n
+            C_Timer.After(FL.hold, function()
+                if FL.n ~= n or FL.to ~= to then return end
+                if FL.Free(map) then FL.Follow(map, true) else FL.to = nil end
+            end)
+        end
+        return
+    else
+        FL.to, FL.left = nil, flying and shown or nil
+    end
+    map:SetMapID(to)
+end
+function FL.Land(map)  -- PLAYER_CONTROL_GAINED: landed (or a stun or a fear ended): a zone that waited shows now
+    if UnitOnTaxi and UnitOnTaxi("player") then return end
+    local waited = FL.to
+    FL.to, FL.left = nil, nil
+    if not (waited and FL.Free(map)) then return end
+    local to = MapUtil.GetDisplayableMapForPlayer()
+    if to and to ~= map:GetMapID() then map:SetMapID(to) end
+end
+-- (the end of the flight block)
+
 local function AllowInDungeons(map)
     local gameToggle = map.Toggle
     if gameToggle then
@@ -2746,6 +3058,22 @@ local function AllowInDungeons(map)
                 return
             end
         end
+        -- (open world, looking at another map or at a dungeon from outside: where you stand moves nothing. Forever's
+        -- map (the mainline file) puts itself on you at every NEW_WMO_CHUNK, each step between rooms in Ironforge;
+        -- Browse.lua put the looked-at map back the same frame, and that bounce ended the dungeon's map
+        -- (OnMapChanged) and reset the zoom. The play record, 6 Dec: "Undercity > Ironforge" from
+        -- Blizzard_BattlefieldMap.lua:190, then back by Browse.lua, every second or so in The High Seat. The user:
+        -- "Moving my char across a subzone here in IF, makes the onelog+map jump out of my dungeon view", "Imo,
+        -- position shouldnt touch wordlmap. Recentering, zoom, etc, nothing like that". Going home on a new zone
+        -- stays Browse.lua's to decide, by its own setting. A dungeon looked at from outside holds on a new zone too:
+        -- the user, 6 Dec, "Map changed on zonechange from dungeon page"; the play record showed this handler's own
+        -- SetMapID below, Hillsbrad Foothills > Alterac Mountains at the edge of Dalaran, with no browsing.)
+        local away = ns.Browsing and ns.Browsing()
+        if self:IsShown() and not InDungeon() and ((event == "NEW_WMO_CHUNK" or event == "ZONE_CHANGED_NEW_AREA")
+                                                    and (away or preview)) then
+            MapCanvasMixin.OnEvent(self, event, ...)
+            return
+        end
         -- (open world: we save "1", which the game reads as battlegrounds only, and all four
         -- events run its show-or-hide check, so it closed on every zone change and left a pin's
         -- tooltip on the cursor; the user, 2026-11-03. An open map is never hidden here.)
@@ -2753,8 +3081,8 @@ local function AllowInDungeons(map)
             MapCanvasMixin.OnEvent(self, event, ...)
             if (event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA")
                 and not (ns.HoldOnTaxi and ns.HoldOnTaxi()) then
-                local mapID = MapUtil.GetDisplayableMapForPlayer()
-                if mapID then self:SetMapID(mapID) end
+                -- (as before, but for a flight along a border: FL, above)
+                FL.Follow(self, event == "PLAYER_ENTERING_WORLD")
             end
             return
         end
@@ -2776,10 +3104,19 @@ function ns.SetupDungeon(map)
     -- ENCOUNTER_END and BOSS_KILL.)
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA",
                          "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-                         "UNIT_HEALTH", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "CHAT_MSG_SYSTEM" }) do
+                         "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "CHAT_MSG_SYSTEM",
+                         "PLAYER_CONTROL_GAINED" }) do
         pcall(events.RegisterEvent, events, e)
     end
+    -- (health of the target and the mouseover only, not of every unit in a raid)
+    if events.RegisterUnitEvent then
+        pcall(events.RegisterUnitEvent, events, "UNIT_HEALTH", "target", "mouseover")
+    else
+        pcall(events.RegisterEvent, events, "UNIT_HEALTH")
+    end
     events:SetScript("OnEvent", function(_, event, ...)
+        -- (a landing: the map's own follow, not a dungeon matter, so before the dungeons' switch)
+        if event == "PLAYER_CONTROL_GAINED" then FL.Land(map) return end
         if ns.DungeonsOff then return end
         if event == "UNIT_HEALTH" then
             local unit = ...

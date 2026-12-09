@@ -105,6 +105,17 @@ local function Mixed(own, real)
         end
         return ids
     end
+    -- a turn-in our data only read from a quest's words or chain (Forever's own, Data\ForeverTurnIns.lua) comes
+    -- after QuestieDB's: ours by its rows, then QuestieDB's, then the reading (2026-12-06)
+    if own.Quest.finishedByOwn then
+        function mixed.Quest.finishedBy(id)
+            local v = own.Quest.finishedByOwn(id)
+            if type(v) == "table" and ((v[1] and v[1][1]) or (v[2] and v[2][1])) then return v end
+            local ok, w = pcall(real.Quest.finishedBy, id)
+            if ok and type(w) == "table" and ((w[1] and w[1][1]) or (w[2] and w[2][1])) then return w end
+            return own.Quest.finishedBy(id) or (ok and w) or v
+        end
+    end
     -- a swept quest (Data\ForeverSwept.lua) is only part of a row: what it lacks, races, earlier steps and
     -- givers, is QuestieDB's, or it read as open to anyone, any time. (Here: bf8f5473 put this in Both's GetAll,
     -- which this function shadowed, so it never ran. A Night Elf was offered the Horde's The Adventurer, the
@@ -238,6 +249,8 @@ local EachSpawn = ns.EachSpawnOnMap
 -- from Teldrassil's it appeared as you walked in (the user). fn(x, y) for spawns on this map, or in the
 -- capital on it, placed by the world. Objectives only: every city giver on the zone map would crowd it.
 local CITY_IN = { [1457] = 1438, [1453] = 1429, [1455] = 1426, [1454] = 1411, [1456] = 1412, [1458] = 1420 }
+-- the zone a capital lies in, or nil (Explore.lua: a pin in the city is not "outside" its zone's map)
+function ns.CapitalZone(mapID) return CITY_IN[mapID] end
 local worldBox = {}
 local function WorldBox(mapID)
     local b = worldBox[mapID]
@@ -373,7 +386,9 @@ end
 -- an NPC's side for the map: the data's, or its town's (above)
 function ns.NpcSide(npc)
     local f = N().friendlyToFaction(npc)
-    return SideGuess(npc, f, OwnHas("Npc", npc), function() return N().spawns(npc) end)
+    -- (a giver AllTheThings added with no side is not one of our rows here: its town still tells)
+    local att = ns.WorldQuestData and ns.WorldQuestData.attNpcs
+    return SideGuess(npc, f, OwnHas("Npc", npc) and not (att and att[npc]), function() return N().spawns(npc) end)
 end
 function ns.NpcFriendly(npc) return Friendly(ns.NpcSide(npc)) end
 
@@ -389,7 +404,8 @@ function ns.QuestVersion() return version end
 -- Quest log --------------------------------------------------------------------
 
 local function NumEntries()
-    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries then return (C_QuestLog.GetNumQuestLogEntries()) end
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetNumQuestLogEntries then return (QL.GetNumQuestLogEntries()) end
     return GetNumQuestLogEntries and (GetNumQuestLogEntries()) or 0
 end
 
@@ -397,10 +413,11 @@ end
 -- all ("Lost Necklace", "Report to Goldshire"), which the game never flags
 -- complete (Questie counts those as complete too). index: log index
 function ns.QuestReady(id, index, complete, failed)
+    local QL = ns.QuestLogPretend or C_QuestLog
     if complete then return true end
     if failed or not index then return false end
-    if C_QuestLog and C_QuestLog.GetQuestObjectives then
-        local ok, objs = pcall(C_QuestLog.GetQuestObjectives, id)
+    if QL and QL.GetQuestObjectives then
+        local ok, objs = pcall(QL.GetQuestObjectives, id)
         if ok and objs and #objs > 0 then return false end
     end
     if GetNumQuestLeaderBoards then return (GetNumQuestLeaderBoards(index) or 0) == 0 end
@@ -410,19 +427,20 @@ end
 -- [questID] = { complete = bool, index = log index }, as of the current version
 local logCache, logVersion = {}, -1
 local function Log()
+    local QL = ns.QuestLogPretend or C_QuestLog
     if logVersion == version then return logCache end
     logVersion = version
     wipe(logCache)
     local under  -- (the log's header the quests below it are filed under: a zone, a cave...)
     for i = 1, NumEntries() do
         local id, header, complete, failed
-        if C_QuestLog and C_QuestLog.GetInfo then
-            local info = C_QuestLog.GetInfo(i)
+        if QL and QL.GetInfo then
+            local info = QL.GetInfo(i)
             if info and info.isHeader then under = info.title end
             if info and not info.isHeader and info.questID then
                 id = info.questID
-                complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false
-                failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false
+                complete = QL.IsComplete and QL.IsComplete(id) or false
+                failed = QL.IsFailed and QL.IsFailed(id) or false
             end
         elseif GetQuestLogTitle then
             local title, _, _, isHeader, _, done, _, qid = GetQuestLogTitle(i)
@@ -455,15 +473,17 @@ end
 -- the Sprouted Fronds, the user 2026-11-08)
 local turnedIn = {}
 local function Done(id)
+    local QL = ns.QuestLogPretend or C_QuestLog
     if turnedIn[id] then return true end
-    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then return C_QuestLog.IsQuestFlaggedCompleted(id) end
+    if QL and QL.IsQuestFlaggedCompleted then return QL.IsQuestFlaggedCompleted(id) end
     return IsQuestFlaggedCompleted and IsQuestFlaggedCompleted(id) or false
 end
 
 -- the game's objectives of a quest in the log: { { text, finished }, ... }
 local function GameObjectives(id)
-    if C_QuestLog and C_QuestLog.GetQuestObjectives then
-        local ok, objs = pcall(C_QuestLog.GetQuestObjectives, id)
+    local QL = ns.QuestLogPretend or C_QuestLog
+    if QL and QL.GetQuestObjectives then
+        local ok, objs = pcall(QL.GetQuestObjectives, id)
         if ok and objs and #objs > 0 then return objs end
     end
     local e = Log()[id]
@@ -544,7 +564,11 @@ end
 
 -- holiday and other event quests: the world event decides, and that isn't
 -- known here, so they're left out (QuestSort IDs, negative zoneOrSort)
+-- (-365 the Ahn'Qiraj war effort, -367 its Commendation Signet turn-ins: in our data and QuestieDB's, Classic and
+-- Forever, -367 holds nothing else, checked 6 Dec. The war effort is not running: the user, 6 Dec, of red level 60
+-- "!" in Stormwind, "I shouldnt see them", and "AQ is not open". Questie hides the same quests by default)
 local EVENT_SORTS = {
+    [-365] = true, [-367] = true,
     [-22] = true, [-284] = true, [-364] = true, [-366] = true, [-368] = true, [-369] = true, [-370] = true,
     [-374] = true, [-375] = true, [-376] = true, [-1002] = true, [-1003] = true, [-1005] = true,
 }
@@ -687,7 +711,9 @@ local function Available(id)
         if s > 0 and not IsSpellKnown(s) then return false, "spell" end
         if s < 0 and IsSpellKnown(-s) then return false, "spell known" end
     end
-    if not ns.GetTrivialQuests() and IsTrivial(QuestLevel(q)) then return false, "trivial (grey)" end
+    -- (ns.QuestLevelOf: a cloth turn-in by the level it opens at, as the list writes it. The user, 6 Dec, of A Donation
+    -- of Wool: "\"!\" pin is red on wool cloth turnin. Level req is green")
+    if not ns.GetTrivialQuests() and IsTrivial(ns.QuestLevelOf(id)) then return false, "trivial (grey)" end
     return true, repeatable
 end
 
@@ -960,7 +986,7 @@ local function Targets(id)
         if o[1] then
             -- (sources[i]: who drops it at spawnLists[i], for the tooltip; chances[i]:
             -- its % chance, our data only)
-            local lists, sources, chances, k = {}, {}, {}, 0
+            local lists, sources, chances, things, sold, k = {}, {}, {}, {}, {}, 0
             local nc = I().npcDropChances and I().npcDropChances(o[1]) or {}
             local oc = I().objectDropChances and I().objectDropChances(o[1]) or {}
             for j, npc in ipairs(I().npcDrops(o[1]) or {}) do
@@ -974,7 +1000,7 @@ local function Targets(id)
                 k = k + 1
                 if k <= MAX_SOURCES then
                     lists[k] = O().spawns(obj) or {}
-                    sources[k], chances[k] = O().name(obj), oc[j]
+                    sources[k], chances[k], things[k] = O().name(obj), oc[j], true
                 end
             end
             -- (and who sells it: an Empty Vial is anyone's trade goods, and had no place at all, the user)
@@ -983,10 +1009,10 @@ local function Targets(id)
                 k = k + 1
                 if k <= MAX_SOURCES then
                     lists[k] = NpcSpawns(npc) or {}
-                    sources[k] = N().name(npc)
+                    sources[k], sold[k] = N().name(npc), true
                 end
             end
-            t[#t + 1] = { icon = "loot", name = I().name(o[1]), text = o[2], spawnLists = lists, sources = sources,
+            t[#t + 1] = { icon = "loot", name = I().name(o[1]), text = o[2], spawnLists = lists, sources = sources, things = things, sold = sold,
                           chances = chances }
         end
     end
@@ -1174,7 +1200,22 @@ local SPOT_GLOW = {
 
 local function QuestName(id) return Info(id).name or ("Quest " .. id) end
 ns.QuestNameOf = QuestName
-function ns.QuestLevelOf(id) return QuestLevel(Info(id)) end
+-- The level a quest is shown at. A cloth quartermaster's donation (wool, silk, mageweave, runecloth) is never taken:
+-- the game finishes it at the hand-in, so it shows the level that lets you hand in (12 for wool), not the data's 60.
+-- The user, 6 Dec: "you cant actually \"take\" it ... Reduce the level to when its available for cloth turnins".
+-- (What may be offered still goes by the true level: the game never greys these, so neither do we.)
+local CLOTH = { [2592] = true, [4306] = true, [4338] = true, [14047] = true }
+function ns.QuestLevelOf(id)
+    local q = Info(id)
+    if q.cloth == nil then
+        local ok, o = pcall(Q().objectives, id)
+        local items = ok and type(o) == "table" and o[3]
+        local first = type(items) == "table" and #items == 1 and items[1]
+        q.cloth = (type(first) == "table" and CLOTH[first[1]] and not o[1] and not o[2]) and true or false
+    end
+    if q.cloth and (q.requiredLevel or 0) > 1 then return q.requiredLevel end
+    return QuestLevel(q)
+end
 
 -- For tooltips: the quest's objective text ("Kill 10 Kobold Vermin, then
 -- return to Marshal McBride."), whether it repeats, and the items that start it
@@ -1242,9 +1283,13 @@ function ns.QuestEnds(id, mapID)
             end)
             return e
         end
-        for _, npc in ipairs(by and by[1] or {}) do
-            local name = N().name(npc)
-            if name then return Spot(name, NpcSpawns(npc)) end
+        -- (one of your own side's first: a quest for both sides may end with each side's own, as Wowhead's pages
+        -- name them, Data\ForeverWowheadPages.lua: Greater Friend of the Library, Jennea Cannon or Oran Snakewrithe)
+        for pass = 1, 2 do
+            for _, npc in ipairs(by and by[1] or {}) do
+                local name = N().name(npc)
+                if name and (pass == 2 or ns.NpcFriendly(npc)) then return Spot(name, NpcSpawns(npc)) end
+            end
         end
         for _, obj in ipairs(by and by[2] or {}) do
             local name = O().name(obj)
@@ -1260,6 +1305,43 @@ function ns.QuestEnds(id, mapID)
     return e
 end
 
+-- For "find on map": a quest started by an item that monsters drop, where they stand: { map, x, y } (0-1), the
+-- droppers' spot nearest their middle, on mapID if they are there, else on the map with most of them. nil: no item,
+-- or no dropper with a known spot. Only the find asks this; who gives a quest (ns.QuestEnds) stays the item itself.
+-- The user, 6 Dec, of Underground Map: "find on map" shows where its turned in, but its a quest picked up by a
+-- lootitem, that drops around the eastern circle i drew".
+function ns.QuestDropSpot(id, mapID)
+    if not (id and Source()) then return nil end
+    local ok, by = pcall(Q().startedBy, id)
+    if not (ok and type(by) == "table") or (by[1] and by[1][1]) or (by[2] and by[2][1]) then return nil end
+    local per = {}
+    for _, item in ipairs(by[3] or {}) do
+        local okD, npcs = pcall(I().npcDrops, item)
+        for _, npc in ipairs(okD and npcs or {}) do
+            EachSpawn(NpcSpawns(npc), function(m, x, y)
+                local l = per[m]
+                if not l then l = {} per[m] = l end
+                l[#l + 1] = { x, y }
+            end)
+        end
+    end
+    local m = per[mapID or false] and mapID
+    if not m then
+        local n = 0
+        for k, l in pairs(per) do if #l > n then m, n = k, #l end end
+    end
+    if not m then return nil end
+    local l, cx, cy = per[m], 0, 0
+    for _, p in ipairs(l) do cx, cy = cx + p[1], cy + p[2] end
+    cx, cy = cx / #l, cy / #l
+    local best, d = l[1], math.huge
+    for _, p in ipairs(l) do
+        local dd = (p[1] - cx) ^ 2 + (p[2] - cy) ^ 2
+        if dd < d then best, d = p, dd end
+    end
+    return { map = m, x = best[1], y = best[2] }
+end
+
 -- The first item a quest asks you to gather (our data; nil: none, or no data): the world map's folded rail wears
 -- its icon (Lab/WorldPanel.lua, the user, 2026-11-22: "you dont know which quest it is")
 function ns.QuestObjectiveItem(id)
@@ -1268,6 +1350,32 @@ function ns.QuestObjectiveItem(id)
     local items = ok and objs and objs[3]
     local first = type(items) == "table" and items[1]
     return type(first) == "table" and tonumber(first[1]) or nil
+end
+
+-- What a quest asks, by name, from our data, for one not in your log: the items, then the monsters, then the things
+-- to use; never the item it hands you (a lunch to carry). nil: none named (a delivery, a word to say): its text says
+-- it. The map's glass tooltips (Pin.lua's GlassAsk): the user, 5 Dec, of "Barkeep Daniels: Barkeep Daniels of
+-- Lakes...": "Quest objectives wording is bad, should maybe use the ask?"
+function ns.QuestAskNames(id)
+    if not (id and Source()) then return nil end
+    local ok, o = pcall(function() return Q().objectives(id) end)
+    if not (ok and type(o) == "table") then return nil end
+    local okX, extra = pcall(Q().GetAll, id, { "sourceItemId" })
+    local given = okX and type(extra) == "table" and extra[1] or 0
+    local out, seen = {}, {}
+    local function Add(list, db, skip)
+        for _, e in ipairs(type(list) == "table" and list or {}) do
+            local okN, name = pcall(function() return type(e) == "table" and e[1] and e[1] ~= skip and db().name(e[1]) end)
+            if okN and type(name) == "string" and name ~= "" and not seen[name] then
+                seen[name] = true
+                out[#out + 1] = name
+            end
+        end
+    end
+    Add(o[3], I, given)
+    Add(o[1], N)
+    Add(o[2], O)
+    return #out > 0 and out or nil
 end
 
 -- A quest's rewards (our data only): { choice = { { itemID, name, count } },
@@ -1430,21 +1538,83 @@ function ns.QuestMore(id)
     return out
 end
 
--- [questID] = { quests whose next in chain it is } (built once, on first use)
-local prevOf
-local function PrevOf()
-    if prevOf then return prevOf end
-    prevOf = {}
-    for _, q in ipairs(Q().GetAllIds() or {}) do
-        local nxt = Info(q).nextQuestInChain
+-- The chains' index, built once a session: prevOf[questID] = { quests whose next in chain it is }, needOf[questID] =
+-- { quests that need it done first (preQuestSingle, then preQuestGroup) }, each list in GetAllIds' order. One pass
+-- over every quest reads both, and only the three fields they use (a quest's whole Info is read where it is cached
+-- already, else only those three, and the cache is left as it was). The pass runs in slices of about a millisecond
+-- over the frames a few seconds after the loading screen, once the quest source has been picked by
+-- someone else (it never picks it: QuestSource() fixes it for the session); a caller that needs the index before it
+-- is done finishes the rest at once. (Built whole by the first caller, the index cost the map's first look 37-53 ms
+-- of a 76 ms frame offline, the user's game, 8 Dec)
+local CHAIN_KEYS, NONE = { "nextQuestInChain", "preQuestSingle", "preQuestGroup" }, {}
+local prevOf, needOf
+local chainPass   -- the pass under way: { ids, i, prev, need }; nil before it starts and once it is done
+local function ChainRead(budget)
+    local p = chainPass
+    if not p then
+        p = { ids = Q().GetAllIds() or {}, i = 1, prev = {}, need = {} }
+        chainPass = p
+        if budget then return end   -- (in slices: the source's list of quests, built on its first ask, is a frame's own)
+    end
+    local ids, prev, need = p.ids, p.prev, p.need
+    local start = budget and debugprofilestop()
+    local i = p.i
+    while i <= #ids do
+        local q = ids[i]
+        local nxt, single, group
+        local c = info[q]
+        if c then
+            nxt, single, group = c.nextQuestInChain, c.preQuestSingle, c.preQuestGroup
+        else
+            local ok, v = pcall(Q().GetAll, q, CHAIN_KEYS)
+            if ok and v then nxt, single, group = v[1], v[2], v[3] end
+        end
         if nxt and nxt > 0 then
-            local l = prevOf[nxt]
-            if not l then l = {} prevOf[nxt] = l end
+            local l = prev[nxt]
+            if not l then l = {} prev[nxt] = l end
             l[#l + 1] = q
         end
+        for k = 1, 2 do
+            local list
+            if k == 1 then list = single else list = group end
+            for _, pre in ipairs(list or NONE) do
+                local l = need[pre]
+                if not l then l = {} need[pre] = l end
+                l[#l + 1] = q
+            end
+        end
+        i = i + 1
+        p.i = i
+        if budget and i % 8 == 0 and debugprofilestop() - start > budget then return end
     end
+    prevOf, needOf, chainPass = prev, need, nil
+end
+local function PrevOf()
+    if not prevOf then ChainRead() end
     return prevOf
 end
+-- (in the frames after login: a slice a frame, begun only once the source is picked; given up after a minute of
+-- waiting for that, when the first caller builds it as before. Nothing runs once it is done)
+local chainWait = { tries = 0 }
+local function ChainSlice()
+    if prevOf then return end
+    -- (a quest the pass cannot read stops it here, quietly: the first caller then meets it under its own pcall, as before)
+    if not pcall(ChainRead, 1) then return end
+    if not prevOf then C_Timer.After(0, ChainSlice) end
+end
+function chainWait.Begin()
+    if prevOf or chainPass then return end
+    if src and ns.db then return ChainSlice() end
+    chainWait.tries = chainWait.tries + 1
+    if chainWait.tries < 12 then C_Timer.After(5, chainWait.Begin) end
+end
+chainWait.frame = CreateFrame("Frame")
+pcall(chainWait.frame.RegisterEvent, chainWait.frame, "PLAYER_ENTERING_WORLD")
+chainWait.frame:SetScript("OnEvent", function(self)
+    self:SetScript("OnEvent", nil)
+    pcall(self.UnregisterEvent, self, "PLAYER_ENTERING_WORLD")
+    C_Timer.After(3, chainWait.Begin)
+end)
 
 -- For the quest window: the chain a quest is in, every step (your race and
 -- class's), and the quests that lead into it. { index = this one's step,
@@ -1455,21 +1625,9 @@ end
 -- there; what came before it is another line that only sends you here).
 -- nextQuestInChain alone is set loosely in QuestieDB, which put unrelated
 -- quests at the start of chains.
--- [questID] = { quests that need it done first (preQuestSingle / preQuestGroup) } (built once, on first use)
-local needOf
+-- [questID] = { quests that need it done first (preQuestSingle / preQuestGroup) } (the chains' index above)
 local function NeedOf()
-    if needOf then return needOf end
-    needOf = {}
-    for _, q in ipairs(Q().GetAllIds() or {}) do
-        local info = Info(q)
-        for _, list in ipairs({ info.preQuestSingle or {}, info.preQuestGroup or {} }) do
-            for _, pre in ipairs(list) do
-                local l = needOf[pre]
-                if not l then l = {} needOf[pre] = l end
-                l[#l + 1] = q
-            end
-        end
-    end
+    if not needOf then ChainRead() end
     return needOf
 end
 
@@ -1484,8 +1642,29 @@ local function StepBefore(p, q)
     return false
 end
 
+-- p only leads to q, it is no step of q's chain: a breadcrumb, or a "next" that q does not need (q needs nothing at
+-- all). Our quest data's needs are the server's own (PrevQuestId and NextQuestId; tools/world_quests.py), and
+-- NextQuestInChain alone is only the game's offer of what comes after: of the 113 such links, 104 lead to a quest
+-- that needs nothing (Speak with Shoni to Underground Assault, Brother Anton, Gakin's Summons), taken without them
+-- in game. The user, 6 Dec, of Speak with Shoni shown as step 1 of Underground Assault: "This needs to be fixed
+-- everywhere it happens." So a lead-in is never a step: it stands in the chain's crumbs while not done.
+local function LeadIn(p, q)
+    local how = StepBefore(p, q)
+    if how == "crumb" then return true end
+    if how then return false end
+    local info = Info(q)
+    for _, list in ipairs({ info.preQuestSingle or {}, info.preQuestGroup or {} }) do
+        for _, pre in ipairs(list) do
+            if pre and pre > 0 then return false end
+        end
+    end
+    return true
+end
+ns.QuestLeadIn = LeadIn
+
 function ns.QuestChain(id)
     if not Source() then return nil end
+    local lead
     local ids, seen = { id }, { [id] = true }
     local cur = id
     while #ids < MAX_CHAIN * 2 do
@@ -1535,9 +1714,12 @@ function ns.QuestChain(id)
             if n == 1 then prev, how = mine, true end
         end
         if not prev then break end
+        if LeadIn(prev, cur) then
+            lead = prev
+            break
+        end
         table.insert(ids, 1, prev)
         seen[prev], cur = true, prev
-        if how == "crumb" then break end
     end
     local index = #ids
     -- (forward: the next in chain; where the data names none, the one quest for you that needs this one done first:
@@ -1545,7 +1727,12 @@ function ns.QuestChain(id)
     -- quest page, 2026-11-22: "Chainsteps at the bottom". Two or more such: none, no guessing)
     local function After(q)
         local n = Info(q).nextQuestInChain
-        if n and n > 0 then return n end
+        -- (a quest that only leads on: where it leads is no next step of it)
+        if n and n > 0 then return not LeadIn(q, n) and n or nil end
+        -- (a breadcrumb leads on by the quest that needs it too: no step either. The Hermit's page ran on into
+        -- Darkshire's chain, whose own pages leave it out, once breadcrumbs were known without QuestieDB, 6 Dec)
+        local crumb = Info(q).breadcrumbForQuestId
+        if crumb and crumb > 0 then return nil end
         -- (several need it: the one of the same name (the second Balance of Nature after the first), else none)
         local only, same, many
         local title = Info(q).name
@@ -1572,8 +1759,13 @@ function ns.QuestChain(id)
     local out = { index = index, steps = {}, crumbs = {} }
     for _, q in ipairs(ids) do out.steps[#out.steps + 1] = Step(q) end
     for _, b in ipairs(Q().breadcrumbs(id) or {}) do
-        if ForMe(b) and not seen[b] then out.crumbs[#out.crumbs + 1] = Step(b) end
+        if ForMe(b) and not seen[b] then
+            seen[b] = true
+            out.crumbs[#out.crumbs + 1] = Step(b)
+        end
     end
+    -- (the lead-in the walk back stopped at: one way here, while it is still to do)
+    if lead and not seen[lead] and not Done(lead) then out.crumbs[#out.crumbs + 1] = Step(lead) end
     if #out.steps < 2 and #out.crumbs == 0 then return nil end
     return out
 end
@@ -1600,6 +1792,7 @@ end
 -- (Lab\QuestRoute.lua's way in; nothing in a build calls it)
 ns.QuestRouteParts = {
     Log = Log, Info = Info, Done = Done, ForMe = ForMe, Available = IsAvailable, Targets = Targets, Finishers = Finishers,
+    StepBefore = StepBefore,   -- (WorldLog.lua's loose ends: the chain read as ns.QuestChain reads it)
     Objectives = GameObjectives, Match = MatchObjective, EnsureGivers = EnsureGivers,
     Givers = function() return givers end,
 }
@@ -1698,6 +1891,53 @@ local function GiversOn(mapID)
     return l
 end
 
+-- (for /bfi check) a capital and its zone: the givers our pins have on each, where the data files them, and
+-- whether the city's place in the world is known (WorldBox: without it nothing moves between the two maps).
+-- The user, 2026-11-29, in Darnassus: "inconsistent quest pins. Different quests shown in different views" (the
+-- city's map, Teldrassil's and the continent's each had another set). mapID: the city or its zone; nil if neither.
+function ns.CityGiversInfo(mapID)
+    local city = CITY_IN[mapID] and mapID
+    if not city then
+        for c, z in pairs(CITY_IN) do if z == mapID then city = c end end
+    end
+    if not city then return nil end
+    local zone = CITY_IN[city]
+    local out = {}
+    for _, m in ipairs({ city, zone }) do
+        local b = WorldBox(m)
+        out[#out + 1] = ("world box %d %s"):format(m, b and ("%.0f,%.0f +%.0f,%.0f"):format(b.x0, b.y0, b.dx, b.dy) or "NONE")
+    end
+    local filed = {}
+    for _, m in ipairs({ city, zone }) do filed[m] = #(givers[m] or {}) end
+    out[#out + 1] = ("index %s, filed: %d under the city, %d under the zone; moved lists kept: city %s, zone %s"):format(
+        tostring(giversState), filed[city], filed[zone], tostring(giversOn[city] ~= nil), tostring(giversOn[zone] ~= nil))
+    for _, m in ipairs({ city, zone }) do
+        local l = {}
+        local ok = pcall(function()
+            for _, icon in ipairs(ns.QuestIcons(m)) do
+                if icon.group == "questie" then
+                    l[#l + 1] = ("%s %.1f,%.1f q%s lvl%s%s"):format(tostring(icon.who), icon.x, icon.y, tostring(icon.id),
+                        tostring(icon.level), icon.trivial and " grey" or "")
+                end
+            end
+        end)
+        out[#out + 1] = ("givers on %d (%d): %s"):format(m, #l, ok and table.concat(l, "; ") or "error")
+    end
+    -- what else draws a "!" or "?" on the map now: the game's own pins and others', by template
+    local map = BattlefieldMapFrame
+    if map and map.pinPools then
+        local t = {}
+        for template, pool in pairs(map.pinPools) do
+            local n = 0
+            if pool.EnumerateActive then for _ in pool:EnumerateActive() do n = n + 1 end end
+            if n > 0 then t[#t + 1] = template .. " " .. n end
+        end
+        table.sort(t)
+        out[#out + 1] = ("map %s shows pins: %s"):format(tostring(map:GetMapID()), table.concat(t, ", "))
+    end
+    return table.concat(out, " | ")
+end
+
 -- Who you've seen offering each quest (Learn.lua's givers): [questID] = { [key] = true }, keys "c" .. npc,
 -- "o" .. object. Where you have, that's the quest's giver: the data's others lose it (the user, 2026-11-08:
 -- Teldrassil from the Oracle Tree Bark on Forever, not Sentinel Arynia). Only a creature or an object counts
@@ -1755,7 +1995,7 @@ function ns.QuestIcons(mapID)
                 if a and seen[id] and not (g.key and seen[id][g.key]) then a = nil end
                 if a then
                     quests[#quests + 1] = id
-                    local lvl = QuestLevel(Info(id))
+                    local lvl = ns.QuestLevelOf(id)
                     -- the pin: the quest that's least trivial
                     local trivial = IsTrivial(lvl)
                     if not best or (best.trivial and not trivial) or (best.trivial == trivial and lvl > bestLevel) then
@@ -1790,7 +2030,7 @@ function ns.QuestIcons(mapID)
                 EachOnMap(f.spawns, mapID, function(x, y)
                     out[#out + 1] = {
                         x = x * 100, y = y * 100, id = id, name = QuestName(id), group = "turnins",
-                        level = QuestLevel(Info(id)), who = f.name, quests = { id },
+                        level = ns.QuestLevelOf(id), who = f.name, quests = { id },
                         kind = art and "file" or nil,
                         value = art and (QUESTIE_ICONS .. (rep and "repeatable_complete" or "complete") .. ".blp") or nil,
                         l = 0, r = 1, t = 0, b = 1,
@@ -1871,6 +2111,10 @@ end
 -- log is to be done: its unfinished objectives' spots (done: its turn-in), the map
 -- with most of them, where you are if it has any. Not in the log: its giver first, you've
 -- yet to take it. None known: where it's handed in, then its giver. nil: nowhere known
+-- A second value, "turnin": the map is only where the quest is handed in, though it is not done yet (our data has no
+-- place for what it asks: A Dynamite Plan, held, found in Stormwind while its Rough Dynamite is Westfall's). For a
+-- reader that must not take that for where the quest is done (Quest marks' tick row; the user, 8 Dec: "they are not
+-- even done here").
 function ns.QuestFindMap(id)
     if not (id and Source()) then return nil end
     local count, here = {}, C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
@@ -1879,6 +2123,9 @@ function ns.QuestFindMap(id)
     if not e then
         local ok, ends = pcall(ns.QuestEnds, id)
         if ok and ends and ends.from and ends.from.map then return ends.from.map end
+        -- (an item that monsters drop starts it: where they stand)
+        local drop = ns.QuestDropSpot(id, here)
+        if drop then return drop.map end
         -- (an item found in a dungeon starts it: the dungeon's entrance, where you've walked in)
         local inst = ns.QuestItemDungeon and ns.QuestItemDungeon(id)
         local em = inst and ns.LearnedEntrance and ns.LearnedEntrance(inst)
@@ -1893,15 +2140,17 @@ function ns.QuestFindMap(id)
             end
         end
     end
+    local fell   -- ("turnin": no place known for what it asks, so the answer is where it is handed in)
     if not next(count) then
         for _, f in ipairs(Finishers(id)) do EachSpawn(f.spawns, Add) end
+        if not (e and e.complete) then fell = "turnin" end
     end
-    if here and count[here] then return here end
+    if here and count[here] then return here, fell end
     local best, n = nil, 0
     for m, c in pairs(count) do
         if c > n then best, n = m, c end
     end
-    if best then return best end
+    if best then return best, fell end
     local ok, ends = pcall(ns.QuestEnds, id)
     if ok and ends and ends.from and ends.from.map then return ends.from.map end
     return ns.QuestFindMapLearned(id, e, here)
@@ -1912,6 +2161,7 @@ end
 -- on your map, else nil. In your log and done: who takes it first; else who gives it. (The user,
 -- 2026-11-09: "find on map" did nothing for Forever quests)
 function ns.QuestFindMapLearned(id, e, here)
+    local QL = ns.QuestLogPretend or C_QuestLog
     local db = WaymarkQuestDB and WaymarkQuestDB.givers
     local function From(field)
         local best, bestN
@@ -1930,14 +2180,14 @@ function ns.QuestFindMapLearned(id, e, here)
     if e and e.complete then m = From("takes") or From("offers") else m = From("offers") or From("takes") end
     if m then return m end
     -- (the game's own marker: the quest on the map you're on)
-    if here and C_QuestLog and C_QuestLog.GetQuestsOnMap then
-        local ok, list = pcall(C_QuestLog.GetQuestsOnMap, here)
+    if here and QL and QL.GetQuestsOnMap then
+        local ok, list = pcall(QL.GetQuestsOnMap, here)
         for _, q in ipairs(ok and list or {}) do
             if q.questID == id then return here end
         end
     end
-    if C_QuestLog and C_QuestLog.GetNextWaypoint then
-        local ok, wm = pcall(C_QuestLog.GetNextWaypoint, id)
+    if QL and QL.GetNextWaypoint then
+        local ok, wm = pcall(QL.GetNextWaypoint, id)
         if ok and wm then return wm end
     end
     return nil
@@ -1955,7 +2205,7 @@ function ns.QuestGround(mapID, all)
     local out, seen = {}, {}
     local function Add(id, inLog, game)
         seen[id] = true
-        local q = { id = id, name = QuestName(id), level = QuestLevel(Info(id)), color = QuestColor(id),
+        local q = { id = id, name = QuestName(id), level = ns.QuestLevelOf(id), color = QuestColor(id),
                     inLog = inLog, parts = {} }
         for _, t in ipairs(Targets(id)) do
             local g = game and MatchObjective(t, game)
@@ -1973,6 +2223,8 @@ function ns.QuestGround(mapID, all)
                             what = goal and goal.text or t.sources and t.sources[i] or t.name,
                             item = not goal and t.icon == "loot" and t.name or nil, text = g and g.text or t.text, points = pts,
                             chance = t.chances and t.chances[i],
+                            thing = t.things and t.things[i] or nil,      -- (dropped by an object, not a creature)
+                            sold = t.sold and t.sold[i] or nil,           -- (sold there: a vendor, not where it is found)
                         }
                     end
                 end
@@ -2075,13 +2327,14 @@ end
 -- (QUEST_LOG_UPDATE fires for much that changes none of it; a bump throws away
 -- every cache here, and rebuilding the icons on a busy map is a spike)
 local function LogSignature()
+    local QL = ns.QuestLogPretend or C_QuestLog
     local parts = {}
     for i = 1, NumEntries() do
         local id, done
-        if C_QuestLog and C_QuestLog.GetInfo then
-            local info = C_QuestLog.GetInfo(i)
+        if QL and QL.GetInfo then
+            local info = QL.GetInfo(i)
             id = info and not info.isHeader and info.questID
-            done = id and C_QuestLog.IsComplete and C_QuestLog.IsComplete(id)
+            done = id and QL.IsComplete and QL.IsComplete(id)
         elseif GetQuestLogTitle then
             local _, _, _, isHeader, _, d, _, qid = GetQuestLogTitle(i)
             if not isHeader then id, done = qid, d end

@@ -85,7 +85,15 @@ local function Store()
     Cfg()   -- (a dev copy's sightings carried over first)
     WaymarkDB.boatFixes = WaymarkDB.boatFixes or {}
     local all = WaymarkDB.boatFixes
-    local realm = GetRealmName and GetRealmName() or "?"
+    -- (never empty: Setups.lua ns.MyRealm. Sightings kept under the empty name of 21 to 30 Nov 2026, or under the
+    -- realm's key before this one (its name came back), come along once. Older ones under a lost name stay: past
+    -- their day's life anyway)
+    local realm = ns.MyRealm and ns.MyRealm() or (GetRealmName and GetRealmName()) or "?"
+    if all[realm] == nil then
+        for _, old in ipairs({ "", ns.realmWas or "" }) do
+            if all[realm] == nil and old ~= realm and type(all[old]) == "table" then all[realm], all[old] = all[old], nil end
+        end
+    end
     all[realm] = all[realm] or {}
     return all[realm]
 end

@@ -404,7 +404,156 @@ local ASIDE = {
     [4921] = "Gold Road", [5168] = "Darrowshire", [5181] = "Darrowshire", [5501] = "Shadowprey Village",
     [6441] = "Ratchet", [7223] = "Ironforge", [8856] = "Cenarion Hold", [8963] = "Starbreeze Village",
     [8985] = "Starbreeze Village",
+    -- (2026-11-28: story-shaped sentences the backstory rule below can't settle by the data, read: the place is
+    -- too near the quest's ground to call far, or the data knows no ground, or it is the town you hand in at)
+    [20] = "Burning Steppes", [95] = "Deadwind Pass", [423] = "Dalaran", [482] = "Ambermill", [614] = "Booty Bay",
+    [888] = "Durotar", [937] = "Darnassus", [1372] = "Stonard|Swamp of Sorrows", [3445] = "Ratchet",
+    [5211] = "Darrowshire", [6503] = "Silverwing Outpost", [6504] = "Ratchet", [6761] = "Moonglade",
+    [8783] = "Cenarion Hold", [8809] = "Cenarion Hold",
 }
+
+-- Backstory (the user, 2026-11-28, on Teldrassil: a place in the words is not always a place you are sent to,
+-- "hahaha ... yeah, but its not our errand x)"). The rule agreed that day, in three steps:
+--   1. A sentence that tells a story (STORY: "we used to get drinks ... in Darkshire", "So many of us died at the
+--      battle of Darrowshire") and asks nothing of you (ASK), about a place where nothing of the quest lies within
+--      500 yards (the quest data's spots, as the checker's "far" measures), is backstory: no mark. Data-backed.
+--      A quest with no spots (a letter, a talk) has its ground where it is handed in, when that is away from the
+--      giver. Where the data knows neither, or the quest is handed in at the place, nothing is decided here.
+--   2. "last seen", "last heard", "was spotted" and the like always tell where to go, story-shaped or not.
+--   3. What neither settles is read by hand: ASIDE above.
+local STORY, ASK = {}, {}
+for w in ("was were had used once ago died sent fled fell perished destroyed lost went traveled travelled " ..
+          "arrived attempted tried came left captured took ordered bought requested rescued exiled dispatched " ..
+          "smashed killed slaughtered sunk sank built born grew lived worked sailed served stationed shipped " ..
+          "brought returned claimed descended succumb succumbed abandoned"):gmatch("%a+") do STORY[w] = true end
+for w in ("you your yourself go head find seek bring kill slay collect gather search return retrieve recover " ..
+          "speak talk deliver visit hunt take travel journey must should need please venture investigate " ..
+          "destroy scout explore track discover meet"):gmatch("%a+") do ASK[w] = true end
+local SEEN = { "last seen", "last heard", "last spotted", "last known", "last word", "was spotted", "were spotted",
+               "was seen", "were seen", "been seen", "been spotted", "lost contact", "headed to", "holed up" }
+local function Story(said)
+    local low = (said or ""):lower()
+    for _, w in ipairs(SEEN) do
+        if low:find(w, 1, true) then return false end
+    end
+    local story = false
+    for w in low:gsub("'", ""):gmatch("%a+") do
+        if ASK[w] then return false end
+        if STORY[w] then story = true end
+    end
+    return story
+end
+ns.AsToldStory = Story
+
+-- The quest data's spots, in world yards (Data/WorldQuests.lua, the same reading as tools/as_told_audit.lua's):
+-- giver, ender, spots = { { x, y, continent }, ... }. Cached a quest.
+local B64
+local function Num3(s, i)
+    local a, b, c = s:byte(i, i + 2)
+    return B64[a] * 4096 + B64[b] * 64 + B64[c] - 20000
+end
+local truth = {}
+local function Truth(id)
+    local D = ns.WorldQuestData
+    if not (D and D.quests and id) then return nil end
+    local got = truth[id]
+    if got ~= nil then return got or nil end
+    local q = D.quests[id]
+    if not q then truth[id] = false return nil end
+    if not B64 then
+        B64 = {}
+        local s = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for i = 1, #s do B64[s:byte(i)] = i - 1 end
+    end
+    local function Spots(s, out)
+        if type(s) ~= "string" or #s % 7 ~= 0 or s:find("[^%w%+/]") then return end
+        for i = 1, #s - 6, 7 do
+            local z = D.zones[B64[s:byte(i)] + 1]
+            if z then out[#out + 1] = { Num3(s, i + 1), Num3(s, i + 4), z[3] } end
+        end
+    end
+    local function Of(kind, ids, out)
+        for _, k in ipairs(ids or {}) do
+            if type(k) == "table" then k = k[1] end
+            local r = (kind == "npc" and D.npcs or D.objects)[k]
+            if r then Spots(kind == "npc" and r[4] or r[2], out) end
+        end
+    end
+    local giver, ender, spots = {}, {}, {}
+    if q[16] then Of("npc", q[16][1], giver) Of("object", q[16][2], giver) end
+    if q[17] then Of("npc", q[17][1], ender) Of("object", q[17][2], ender) end
+    local o = q[18]
+    if o then
+        Of("npc", o[1], spots)
+        Of("object", o[2], spots)
+        for _, it in ipairs(o[3] or {}) do
+            local r = D.items[type(it) == "table" and it[1] or it]
+            if r then Of("npc", r[2], spots) Of("object", r[3], spots) end
+        end
+        if o[5] then Of("npc", o[5][1], spots) end
+    end
+    if q[21] then Spots(q[21][2], spots) end
+    got = { giver, ender, spots }
+    truth[id] = got
+    return got
+end
+
+-- Is nothing of the quest near the place? nil when it can't be told (no spots known, the place not on a map the
+-- gazetteer knows). A place's world spot: its own (the checker's rows carry it), else from its map's box.
+local farOf = {}
+local function Far(id, p)
+    local key = id .. ":" .. (p.map or 0) .. ":" .. p.name
+    local v = farOf[key]
+    if v ~= nil then return v or nil end
+    local t = Truth(id)
+    local wx, wy, we, sn, wcont = p.wx, p.wy, p.we, p.sn, p.wcont
+    if not wx then
+        local z = ns.LandmarkData and p.map and ns.LandmarkData[p.map]
+        if z and z.box and p.x then
+            local b = z.box
+            wx, wy = b[3] - p.y * (b[3] - b[1]), b[4] - p.x * (b[4] - b[2])
+            we, sn = (p.rx or 0.02) * math.abs(b[4] - b[2]), (p.ry or 0.02) * math.abs(b[3] - b[1])
+            wcont = z.cont
+        end
+    end
+    -- (no spots: where it is handed in, unless that is where it was given; then nothing to measure by)
+    local ground = t and t[3]
+    if t and #ground == 0 then
+        local e, g = t[2][1], t[1][1]
+        if e and g and (e[3] ~= g[3] or (e[1] - g[1]) ^ 2 + (e[2] - g[2]) ^ 2 > 200 * 200) then ground = t[2] end
+    end
+    if not (t and wx and #ground > 0) then farOf[key] = false return nil end
+    -- (handed in there: the place is the quest's end, not its past)
+    for _, s in ipairs(t[2]) do
+        if s[3] == wcont and math.abs(s[1] - wx) <= sn + 150 and math.abs(s[2] - wy) <= we + 150 then
+            farOf[key] = false
+            return nil
+        end
+    end
+    local best
+    for _, s in ipairs(ground) do
+        if s[3] == wcont then
+            local d = math.sqrt((s[1] - wx) ^ 2 + (s[2] - wy) ^ 2)
+            if not best or d < best then best = d end
+        end
+    end
+    v = not best or best > math.max(we, sn) + 500
+    farOf[key] = v
+    return v
+end
+-- told t of quest id is backstory, by rule 1 above. Every sentence of the words that names the place must tell a
+-- story: a telling keeps only the first sentence, and "There are those that died tragically in the fall of
+-- Stratholme" comes before "he was last seen around Stratholme" (The Restless Souls).
+local function Backstory(t, id, words)
+    if not (id and t.place and Story(t.said) and Far(id, t.place)) then return false end
+    local name = t.place.name:gsub("^The ", "")
+    for _, s in ipairs(Sentences(words or "")) do
+        if s:find(name, 1, true) and not Story(s) then return false end
+    end
+    return true
+end
+ns.AsToldBackstory = Backstory
+ns.AsToldFar = Far
 
 -- And ways the giver only speaks of, by hand: [questID] = the direction, for an arrow "from here". "The human
 -- and dwarven lands to the south" reads like "wolves and bats to the south"; only one of them is where to go.
@@ -436,7 +585,8 @@ function ns.AsToldMarks(tellings, text, obj, id)
     local out = {}
     for i, t in ipairs(tellings) do
         if t.kind == "place" and t.place then
-            if not (Errand(t.said, t.place.name, named) or errands[t.place.name] or (aside and aside:find(t.place.name, 1, true))) then
+            if not (Errand(t.said, t.place.name, named) or errands[t.place.name] or (aside and aside:find(t.place.name, 1, true))
+                    or Backstory(t, id, text .. "\n" .. (obj or ""))) then
                 out[i] = (later and Opening(t)) and "plain" or "ring"
             end
         elseif t.kind == "part" then out[i] = "part"

@@ -221,10 +221,57 @@ local function Quality(item)
     return 1, 1, 1
 end
 
+-- The glass (One log on, OneLog.lua's ns.GlassTip; mockups/tooltips/other-tips-1.jpg, row 2, A). A rare: one
+-- line, its name and "Rare 23" as a faint column; with Shift where it walks and its drops with their chances. A
+-- chest: its name and one faint line. The user, 5 Dec: "rares get that one i sent with shift showing some loot", and
+-- "We really really dont want our tooltips larger than they have to be." True when it drew.
+local tipGlass, glassFailed
+local function Glass(hit, shift)
+    local row, rows, hidden = hit[5], {}, false
+    if hit[3] == "chest" then
+        local n = 0
+        for _, d in ipairs(drawn) do if d[4] == hit[4] then n = n + 1 end end
+        rows[1] = { text = row[1], c = "soft", at = "left" }
+        rows[2] = { text = n > 1 and string.format("May spawn in one of these %d spots", n) or "May spawn here", c = "faint", at = "left" }
+    else
+        local level = row[2] == row[3] and tostring(row[2]) or (row[2] .. "-" .. row[3])
+        rows[1] = { text = row[1], c = "soft", at = "left", right = (hit[3] == "elite" and "Rare Elite" or "Rare") .. "  " .. level, rightC = "faint" }
+        local more = {}
+        local where = {}
+        if row[6] then where[#where + 1] = "patrols" end
+        if hit[6] > 1 then where[#where + 1] = string.format("one of %d spots", hit[6]) end
+        if where[1] then more[#more + 1] = { text = table.concat(where, ", "), c = "faint", at = "left", gap = 1 } end
+        local drops, chances = row[7] or {}, row[8] or {}
+        local data = drops[1] and ns.OwnQuestDB()
+        for i = 1, math.min(SHOWN_DROPS, #drops) do
+            -- (a drop's name in its quality's colour where the item is known; a common one, and one not known yet,
+            -- the glass's calm ink, as the picked look)
+            local _, _, q = GetItemInfo(drops[i])
+            if not q and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, drops[i]) end
+            local c = "soft"
+            if q and q ~= 1 and GetItemQualityColor then
+                local r, g, b = GetItemQualityColor(q)
+                if r then c = { r, g, b } end
+            end
+            more[#more + 1] = { text = data.Item.name(drops[i]) or ("Item " .. drops[i]), c = c, at = "left",
+                                right = ns.ChanceText and ns.ChanceText(chances[i]) or nil, rightC = "faint" }
+        end
+        if more[1] then
+            if shift then for _, r in ipairs(more) do rows[#rows + 1] = r end else hidden = true end
+        end
+    end
+    return ns.GlassTip(host, { kind = "rare", rows = rows, shift = hidden and not shift, map = map:GetMapID(),
+                               scale = ns.GlassTipScale and ns.GlassTipScale(host) or 1, cost = "Hover: rare tip" })
+end
+
 local function Hover()
     local over = host:IsVisible() and #drawn > 0 and map.ScrollContainer and map.ScrollContainer:IsMouseOver()
     local owner = GameTooltip:IsShown() and GameTooltip:GetOwner()
     if owner and owner ~= host then tipShown = false return end   -- (a pin's tooltip)
+    -- (a pin's glass; a place's glass gives way, and comes back when ours goes: OneLog.lua's ns.GlassTipHide)
+    local gHost, gKind
+    if ns.GlassTipHost then gHost, gKind = ns.GlassTipHost() end
+    if gHost and gHost ~= host and gKind ~= "place" then tipShown = false return end
     local hit
     if over then
         local x, y = map:GetNormalizedCursorPosition()
@@ -239,15 +286,40 @@ local function Hover()
     end
     if not hit then
         if tipShown and owner == host then GameTooltip:Hide() end
+        if tipShown and tipGlass and ns.GlassTipHide then ns.GlassTipHide(host) end
         if pathFor then ClearPath() pathFor = nil end
         tipShown = false
         return
     end
     local shift = IsShiftKeyDown()
     local key = hit[3] .. hit[4] .. (shift and "+shift" or "")   -- (Shift shows the drops)
-    if tipShown and owner == host and key == tipKey then return end
+    -- (the glass is laid once a rare and a Shift, never at every tick)
+    if tipShown and (owner == host or tipGlass) and key == tipKey then return end
     tipKey = key
     local row = hit[5]
+    tipGlass = false
+    if ns.OneLog and ns.OneLog() and ns.GlassTip then
+        local ok, done = pcall(Glass, hit, shift)
+        if ok and done then
+            tipGlass = true
+        elseif not ok and not glassFailed then
+            glassFailed = true
+            ns.Log("The rares' glass tooltip failed, using the game's:", tostring(done))
+        end
+    end
+    if tipGlass then
+        if owner == host then GameTooltip:Hide() end
+        if hit[3] == "chest" then
+            if pathFor then ClearPath() pathFor = nil end
+        elseif pathFor ~= hit[4] then
+            ClearPath()
+            DrawPath(row)
+            if hit[7] then DrawSpots(hit[7]) end
+            pathFor = hit[4]
+        end
+        tipShown = true
+        return
+    end
     GameTooltip:SetOwner(host, "ANCHOR_CURSOR_RIGHT", 12, 12)
     if hit[3] == "chest" then
         local n = 0

@@ -205,9 +205,9 @@ local function LayZone(C, z, cw, ch, unseen)
                 local pw, ph = math.min(tw, l.layerWidth - col * tw), math.min(th, l.layerHeight - row * th)
                 if pw > 0 and ph > 0 then
                     local t = ZoneTex(C, z, 6)
-                    local file = ns.MapArtFile and ns.MapArtFile(fid) or fid
+                    local file, filter = ns.ContArtFile(fid)
                     if t.artFile ~= file then
-                        t:SetTexture(file, nil, nil, "LINEAR")
+                        t:SetTexture(file, nil, nil, filter)
                         t.artFile = file
                     end
                     t:SetTexCoord(0, pw / tw, 0, ph / th)
@@ -221,7 +221,7 @@ local function LayZone(C, z, cw, ch, unseen)
     local keys = ns.ExploredOverlayKeys(z.id)
     local function Get() return ZoneTex(C, z, 7) end
     for _, o in ipairs(ns.ZoneOverlays(z.id) or {}) do
-        if unseen or keys[o.key] then ns.LayMapOverlay(o, z.at, sx, sy, Get) end
+        if unseen or keys[o.key] then ns.LayMapOverlay(o, z.at, sx, sy, Get, true) end
     end
     for i = z.used + 1, #z.tex do z.tex[i]:Hide() end
     stats.laid = stats.laid + 1

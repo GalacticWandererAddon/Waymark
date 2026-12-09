@@ -250,6 +250,23 @@ function ns.MapArtFile(fid)
     if fm and fm.files[fid] then return fm.path .. fid .. ".blp" end
 end
 
+-- A zone's art drawn small, on a continent: the file and the filter to draw it with. A zone there is a fifth of
+-- its size or less, and neither the game's zone art nor the sharp copies have smaller levels: the card drops most
+-- of their pixels and the fine wave rows and letters break up and crawl as the map zooms (the user, 27 Nov:
+-- "Waverows on zonemaps get very disturbed when we zoom out"). The map art addon's small copies
+-- (mip\<fileID>.blp, tools\map_art_mips.py) are the game's size with every smaller level, drawn TRILINEAR.
+-- Lab switch "smallArt" (the test bench), on by default; without the copies, as before.
+local MAPART_MIP = "Interface\\AddOns\\Waymark_MapArt\\mip\\"
+function ns.ContArtFile(fid)
+    local mip = type(WaymarkMapArtMip) == "table" and ns.LabCfg and ns.LabCfg("smallArt", { on = true }).on
+    if mip then
+        local fm = ns.ForeverMapDev()
+        local f = fm and fm.tiles[fid] or fid
+        if WaymarkMapArtMip[f] then return MAPART_MIP .. f .. ".blp", "TRILINEAR" end
+    end
+    return ns.MapArtFile(fid) or fid, "LINEAR"
+end
+
 -- each game art texture we've touched: what the game had on it, and what we set
 local touched = setmetatable({}, { __mode = "k" })  -- [texture] = { orig, set }
 
@@ -260,7 +277,48 @@ local function Redraw(r, file, sharp)
     if #c == 8 then r:SetTexCoord(unpack(c)) end
 end
 
+-- A sharp copy goes on a tile only once it has loaded. Set straight on the game's tile, the tile stood
+-- empty till its file came, the world showing through outside the painted map's zone outline (the
+-- user 26 Nov, Kalimdor into Ashenvale). Loaded first on a pixel of our own (shown, all but
+-- see-through: a client may only load what it draws, ZoneArt's warm-up), let go once the tile has it.
+local loadFrame
+local loading, spare = {}, {}   -- [file] = the texture loading it; textures to use again
+local function Loaded(file)
+    local t = loading[file]
+    if not t then
+        if not loadFrame then
+            loadFrame = CreateFrame("Frame", nil, UIParent)
+            loadFrame:SetSize(1, 1)
+            loadFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
+            loadFrame:SetAlpha(0.01)
+        end
+        t = table.remove(spare) or loadFrame:CreateTexture()
+        t:SetAllPoints(loadFrame)
+        t:SetTexture(file, nil, nil, "TRILINEAR")
+        t:Show()
+        loading[file] = t
+    end
+    return not (t.IsObjectLoaded and not t:IsObjectLoaded())
+end
+local function LetGo(file)
+    local t = loading[file]
+    if not t then return end
+    loading[file] = nil
+    t:SetTexture(nil)
+    t:Hide()
+    spare[#spare + 1] = t
+end
+
+-- (while a copy loads: looked again in a tenth of a second, for five seconds after a map change at most)
+local again, tries = false, 0
+local function Again()
+    again = false
+    ns.SharpenMapArt()
+end
+
+local pretendHid = setmetatable({}, { __mode = "k" })   -- (the explored-art pins the bench's pretend hid)
 local function SharpenArt(map)
+    local waiting = false
     local canvas = map:GetCanvas()
     for _, layer in ipairs({ canvas:GetChildren() }) do
         -- only the game's own art: its detail layers (they have a layer index)
@@ -268,8 +326,22 @@ local function SharpenArt(map)
         if not layer.bfiOwn and (layer.layerIndex ~= nil or layer.pinTemplate == "MapExplorationPinTemplate") then
             -- (Forever's maps on Classic Era: its own area pieces are drawn by
             -- Explore.lua, Classic Era's don't fit them)
-            local hide = layer.pinTemplate == "MapExplorationPinTemplate" and ns.ForeverMapDev()
-            if hide then layer:SetAlpha(0) end
+            -- (and the test bench's "every zone as if", Lab only: Explore.lua lays the pretended pieces. Its alpha is
+            -- kept and given back when the bench puts every zone as it is again)
+            -- (given back as 1, what the pin wears: the dock's minimap face holds it at 0 by its own hook while docked,
+            -- so a value read then would be 0 for good. Kept in our own weak table, never on the game's pin)
+            -- (and the Lab's Blank sheet, the sight's switch on: the areas it set aside must not show in colour,
+            -- Pencil.lua's ns.PencilBlankSet; nil without the Lab)
+            local pretend = layer.pinTemplate == "MapExplorationPinTemplate" and ((ns.LandPretend and ns.LandPretend.On())
+                or (ns.PencilBlankSet and ns.PencilBlankSet(map:GetMapID()) and true))
+            local hide = layer.pinTemplate == "MapExplorationPinTemplate" and (ns.ForeverMapDev() or pretend)
+            if pretend then pretendHid[layer] = true end
+            if hide then
+                layer:SetAlpha(0)
+            elseif pretendHid[layer] then
+                pretendHid[layer] = nil
+                layer:SetAlpha(1)
+            end
             for _, r in ipairs(hide and {} or { layer:GetRegions() }) do
                 if r:IsObjectType("Texture") and r:IsShown() then
                     local fid = r.GetTextureFileID and r:GetTextureFileID()
@@ -281,13 +353,24 @@ local function SharpenArt(map)
                     local mode = sharp and "sharp" or "orig"
                     -- (a sharp copy to put on, or one to take off again)
                     if orig and (not t or t.mode ~= mode) and (sharp or t) then
-                        Redraw(r, sharp or orig, sharp)
-                        touched[r] = { orig = orig, set = r:GetTextureFileID(), mode = mode }
-                        if sharp then ns.sharpTiles = (ns.sharpTiles or 0) + 1 end  -- (for /bfi check)
+                        if sharp and not Loaded(sharp) then
+                            waiting = true  -- (the game's own stays on it meanwhile)
+                        else
+                            Redraw(r, sharp or orig, sharp)
+                            touched[r] = { orig = orig, set = r:GetTextureFileID(), mode = mode }
+                            if sharp then
+                                LetGo(sharp)
+                                ns.sharpTiles = (ns.sharpTiles or 0) + 1  -- (for /bfi check)
+                            end
+                        end
                     end
                 end
             end
         end
+    end
+    if waiting and not again and tries < 50 then
+        again, tries = true, tries + 1
+        C_Timer.After(0.1, Again)
     end
 end
 
@@ -313,6 +396,8 @@ function ns.SetupDetail(map)
             ns.UpdateDetail()
             ns.CostAdd("Detail map change", t0)
             -- (the game lays out the new map's art just after: sharpen it then)
+            tries = 0
+            for file in pairs(loading) do LetGo(file) end  -- (the last map's, not put on: not kept)
             C_Timer.After(0.1, ns.SharpenMapArt)
         end)
     end

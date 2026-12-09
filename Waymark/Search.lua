@@ -361,6 +361,152 @@ end
 -- The map ----------------------------------------------------------------------
 
 local mapNames = {}
+-- Its look (where One log is; ns.db.onelog.searchLook, the test bench's "The map's search", One log's tab) ------------------------------------------
+-- The user, 29 Nov, of the box, the bar and the vendor's tag: "Make it inline with our other on-map panels and
+-- tooltips, OR our onelogs, i wanna see two proposals", then of the sheet (mockups/one-look/search-1.jpg): for
+-- Waymark's own "like this panel" (What they sell, VendorList.lua: the box already wears it), "Its an infopanel and
+-- not a questpanel, so maybe making a distinction there is good. But i want to see both looks ingame. Not the
+-- engravers at all tho." And of the bar and the tag: "Old arrows, X too big for its frame", "no border, ugly backing".
+--   nil      as it was (where One log is off: the classic quest log, and Era, which has no OneLog.lua)
+--   "info"   the bar and the tag in What they sell's dress (the box's own), the log's brass arrows, a close that fits
+--   "onelog" the quest panel's glass for all three, its heads, colours and soft band, the log's arrows, an x to clear
+-- Where One log is on, its look as it comes; the bench's ns.db.onelog.searchLook may pick "info" or "plain" (as it
+-- was). Out of the Lab with One log, 7 Dec (slice 2): no ns.LabCfg here.
+local function Look()
+    if not (ns.OneLog and ns.OneLog()) then return nil end
+    local c = ns.OneLogCfg and ns.OneLogCfg()
+    local l = c and c.searchLook
+    if l == "info" then return "info" end
+    if l == "plain" then return nil end
+    return "onelog"
+end
+local DRESS = { bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } }   -- (What they sell's, the box's)
+local LOG = { glass = { 0.055, 0.06, 0.07, 0.78 }, brass = { 0.73, 0.55, 0.32 }, text = { 0.91, 0.89, 0.85 },
+    faint = { 0.58, 0.56, 0.52 }, link = { 0.84, 0.66, 0.38 }, lit = { 0.94, 0.78, 0.50 }, ask = { 0.96, 0.84, 0.58 },
+    gold = { 1, 0.82, 0 }, head = { 0.83, 0.68, 0.38 } }
+local function Grad(t, way, c, a, z)
+    t:SetColorTexture(1, 1, 1, 1)
+    if not (CreateColor and t.SetGradient and pcall(t.SetGradient, t, way, CreateColor(c[1], c[2], c[3], a), CreateColor(c[1], c[2], c[3], z))) then
+        t:SetColorTexture(c[1], c[2], c[3], (a + z) / 2)
+    end
+end
+-- One log's glass on a frame (AsToldPanel.lua's): full under it, soft past its left, right and foot, the brass rule
+-- along its top fading at both ends, the zone's light in it
+local function MakeGlass(f, soft)
+    local g = { parts = {} }
+    local function T(layer, sub)
+        local t = f:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
+        g.parts[#g.parts + 1] = t
+        t:Hide()
+        return t
+    end
+    local G, B = LOG.glass, LOG.brass
+    local back = T()
+    back:SetAllPoints()
+    back:SetColorTexture(G[1], G[2], G[3], G[4])
+    local l = T()
+    l:SetPoint("TOPRIGHT", f, "TOPLEFT")
+    l:SetPoint("BOTTOMRIGHT", f, "BOTTOMLEFT")
+    l:SetWidth(soft)
+    Grad(l, "HORIZONTAL", G, 0, G[4])
+    local r = T()
+    r:SetPoint("TOPLEFT", f, "TOPRIGHT")
+    r:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT")
+    r:SetWidth(soft * 1.6)
+    Grad(r, "HORIZONTAL", G, G[4], 0)
+    local u = T()
+    u:SetPoint("TOPLEFT", f, "BOTTOMLEFT")
+    u:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT")
+    u:SetHeight(soft * 0.8)
+    Grad(u, "VERTICAL", G, 0, G[4])
+    -- (the two lower corners in thin rows, each fading both ways, as the panel's and the map tooltips' glass: the side
+    -- fades and the foot's met in a hard step. The user, 5 Dec: "Make the searchmenu's tooltips match the new ones")
+    local ROWS, h = 6, soft * 0.8
+    for i = 0, ROWS - 1 do
+        local a = G[4] * (1 - (i + 0.5) / ROWS)
+        local cl = T()
+        cl:SetSize(soft, h / ROWS)
+        cl:SetPoint("TOPRIGHT", f, "BOTTOMLEFT", 0, -i * h / ROWS)
+        Grad(cl, "HORIZONTAL", G, 0, a)
+        local cr = T()
+        cr:SetSize(soft * 1.6, h / ROWS)
+        cr:SetPoint("TOPLEFT", f, "BOTTOMRIGHT", 0, -i * h / ROWS)
+        Grad(cr, "HORIZONTAL", G, a, 0)
+    end
+    local rule = T("BORDER")
+    rule:SetPoint("TOPLEFT")
+    rule:SetPoint("TOPRIGHT")
+    rule:SetHeight(1)
+    rule:SetColorTexture(B[1], B[2], B[3], 0.95)
+    local rl = T("BORDER")
+    rl:SetSize(soft, 1)
+    rl:SetPoint("TOPRIGHT", f, "TOPLEFT")
+    Grad(rl, "HORIZONTAL", B, 0, 0.95)
+    local rr = T("BORDER")
+    rr:SetSize(soft * 1.6, 1)
+    rr:SetPoint("TOPLEFT", f, "TOPRIGHT")
+    Grad(rr, "HORIZONTAL", B, 0.95, 0)
+    g.light = T("BACKGROUND", 4)
+    g.light:SetTexture(ns.MEDIA .. "World\\WorldSweep")
+    g.light:SetAllPoints()
+    function g:SetShown(on)
+        for _, t in ipairs(self.parts) do t:SetShown(on and true or false) end
+        local tint = on and ns.WorldZoneTint and ns.WorldZoneTint()
+        if tint then
+            self.light:SetTexCoord(0.35, 1, 0, 0.35)
+            self.light:SetVertexColor(tint[1] * 0.8, tint[2] * 0.8, tint[3] * 0.8, 0.5)
+        else
+            self.light:Hide()
+        end
+    end
+    return g
+end
+-- the log's soft band under a line: warm light rising at the left, falling out to the right, no box
+local function MakeBand(r)
+    local b = { parts = {} }
+    local c, a = { 1, 0.93, 0.78 }, 0.08
+    for _, p in ipairs({ { 0, 0.1, 0, a }, { 0.1, 0.55, a, a }, { 0.55, 1, a, 0 } }) do
+        local t = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+        Grad(t, "HORIZONTAL", c, p[3], p[4])
+        t.from, t.to = p[1], p[2]
+        t:Hide()
+        b.parts[#b.parts + 1] = t
+    end
+    function b:SetShown(on)
+        local w = r:GetWidth() or 0
+        for _, t in ipairs(self.parts) do
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", r, "TOPLEFT", w * t.from, 0)
+            t:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT", w * t.to, 0)
+            t:SetShown(on and true or false)
+        end
+    end
+    return b
+end
+-- spaced capitals, as the log's heads write them
+local function Spaced(s)
+    local t = s:upper():gsub("([%z\1-\127\194-\244][\128-\191]*)", function(ch) return ch == " " and "   " or ch .. " " end)
+    return (t:gsub("%s+$", ""))
+end
+-- the brass chevron of the log's folds (Media/World/WorldFold), one way or the other
+local function Chevron(b, next)
+    local t = ns.MEDIA .. "World\\WorldFold"
+    b:SetNormalTexture(t)
+    b:SetPushedTexture(t)
+    for _, tex in ipairs({ b:GetNormalTexture(), b:GetPushedTexture() }) do
+        if tex then
+            if next then tex:SetTexCoord(1, 0, 0, 1) else tex:SetTexCoord(0, 1, 0, 1) end
+        end
+    end
+    b:SetHighlightTexture(t, "ADD")
+    local hl = b:GetHighlightTexture()
+    if hl then
+        if next then hl:SetTexCoord(1, 0, 0, 1) else hl:SetTexCoord(0, 1, 0, 1) end
+        hl:SetAlpha(0.35)
+    end
+end
+
 local function MapName(id)
     if mapNames[id] == nil then
         local info = C_Map.GetMapInfo(id)
@@ -378,18 +524,24 @@ local function UpdateBar()
     local docked = ns.Docked and ns.Docked()
     if not found or docked then bar:Hide() return end
     local e, text = found.entry, nil
+    local look = Look()
+    local log = look == "onelog"
     local label = e.label
-    if e.quality and GetItemQualityColor then
+    if e.quality and GetItemQualityColor and not (log and e.quality == 1) then
         local _, _, _, hex = GetItemQualityColor(e.quality)
         if hex then label = "|c" .. hex .. label .. "|r" end
+    elseif log then
+        -- (One log's look: what you look for in the colour of what a quest asks; the place a link, as the log's)
+        label = "|cfff5d694" .. label .. "|r"
     end
+    local place = log and "|cffd6a861%s|r" or "%s"
     if found.waiting then
         text = label .. "|cff8c8c8c: looking...|r"
     elseif #found.list == 0 then
         text = label .. "|cff8c8c8c: none known|r"
     else
         local c = found.list[found.step]
-        local where = MapName(c.map) .. (c.d and "" or " |cff8c8c8c(not on this continent)|r")
+        local where = place:format(MapName(c.map)) .. (c.d and "" or " |cff8c8c8c(not on this continent)|r")
         text = label .. "|cff8c8c8c  " .. (found.step == 1 and "closest" or (found.step .. " of " .. #found.list)) .. ":|r " .. where
     end
     bar.text:SetText(text)
@@ -398,7 +550,10 @@ local function UpdateBar()
     bar.next:SetShown(many)
     bar.text:ClearAllPoints()
     bar.text:SetPoint("LEFT", 9, 0)
-    bar:SetWidth(bar.text:GetStringWidth() + 18 + (many and 44 or 0) + 22)
+    -- (the arrows and the close by the look: the old buttons 22 each, the brass chevrons 14 and their gaps)
+    local arrows = look and 42 or 44
+    local closeW = log and 22 or (look == "info" and 28 or 22)
+    bar:SetWidth(bar.text:GetStringWidth() + 18 + (many and arrows or 0) + closeW)
     bar:Show()
 end
 
@@ -505,13 +660,29 @@ function BFISearchPinMixin:OnLoad()
     self.tagName:SetPoint("TOP", self, "BOTTOM", 0, -4)
     self.tagSub = self:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     self.tagSub:SetPoint("TOP", self.tagName, "BOTTOM", 0, -1)
+    -- (the Lab's looks: the tag on a plate of its own, What they sell's dress or the panel's glass. The user, 29 Nov,
+    -- of the dark label: "no border, ugly backing")
+    self.plate = CreateFrame("Frame", nil, self, "BackdropTemplate")
+    self.plate:EnableMouse(false)
+    self.plate:Hide()
+    self.plate.name = self.plate:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    self.plate.name:SetPoint("TOPLEFT", 9, -7)
+    self.plate.sub = self.plate:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    self.plate.sub:SetPoint("TOPLEFT", self.plate.name, "BOTTOMLEFT", 0, -2)
 end
 
 function BFISearchPinMixin:ApplyCurrentScale()
     local map = self:GetMap()
     local canvasScale = map and map.GetCanvasScale and map:GetCanvasScale() or 1
     if not canvasScale or canvasScale <= 0 then canvasScale = 1 end
-    self:SetScale((ns.AddonScale and ns.AddonScale() or 1) / canvasScale)
+    -- (the Lab's look: the ring sized as the townsfolk pin it rings, town and city view and "Size of all pins" in. At
+    -- the add-on's own scale it stood far larger than the pin it rings in Ironforge, the user, 6 Dec: "This needs to calm
+    -- down abit")
+    if ns.ToldMapOn and ns.ToldMapOn("on") and ns.PinScale then
+        self:SetScale(ns.PinScale("townsfolk", ns.db and ns.db.townsfolk and ns.db.townsfolk.scale) / canvasScale)
+    else
+        self:SetScale((ns.AddonScale and ns.AddonScale() or 1) / canvasScale)
+    end
     ns.ReanchorPin(self, map)
 end
 
@@ -522,24 +693,78 @@ function BFISearchPinMixin:OnAcquired(d, x, y)
     -- (smaller and quieter, the user, 2026-11-22: "Find vendor marks. They huge, and loud." It was 34 and 26, full
     -- gold, three pulses: a mark on the map, not a beacon. The closest in a muted gold, the next two pale)
     local size = hit and 24 or 18
+    -- (the Lab's quest marks on: the map's own hand, a loop drawn once round in a muted gold, no number and no pulse,
+    -- as the circle round a picked quest's place. The user, 29 Nov: "bring the marks it puts in line with our other
+    -- marks? It can stay golden, can lose the number attached, get less loud and more crisp". Without the Lab, as before)
+    local told = ns.ToldMapOn and ns.ToldMapOn("on")
+    if told then
+        size = hit and 20 or 14      -- (22 and 16 before 6 Dec, "calm down abit")
+        local k = (((d.c and tonumber(d.c.id)) or 0) + d.rank) % 4
+        self.ring:SetTexture((ns.MARKS_MEDIA or ns.LAB_MEDIA or (ns.MEDIA .. "Lab\\")) .. "PickRing")
+        self.ring:SetTexCoord(k / 4, (k + 1) / 4, 0, 1)
+        self.ring:SetDesaturated(false)
+    else
+        self.ring:SetTexture(RING)
+        self.ring:SetTexCoord(0, 1, 0, 1)
+        self.ring:SetDesaturated(true)
+    end
     self:SetSize(size, size)
     self.ring:SetSize(size, size)
-    if hit then self.ring:SetVertexColor(0.92, 0.76, 0.3, 0.85) else self.ring:SetVertexColor(0.9, 0.85, 0.72, 0.55) end
-    self.num:SetText(hit and "" or tostring(d.rank + 1))
+    if told then
+        -- (muted: the ink's gold, not a light; 0.95 and 0.7 before 6 Dec)
+        if hit then self.ring:SetVertexColor(0.78, 0.62, 0.28, 0.75) else self.ring:SetVertexColor(0.74, 0.66, 0.46, 0.5) end
+    elseif hit then self.ring:SetVertexColor(0.92, 0.76, 0.3, 0.85) else self.ring:SetVertexColor(0.9, 0.85, 0.72, 0.55) end
+    self.num:SetText((hit or told) and "" or tostring(d.rank + 1))
     self.pulse:Stop()
     self.pulses = 0
     self.pulseTex:SetSize(size, size)
-    self.pulseTex:SetShown(hit)
-    if hit then self.pulse:Play() end
+    self.pulseTex:SetShown(hit and not told)
+    if hit and not told then self.pulse:Play() end
     local c = d.c
     local sub = c.sub or ""
     if d.entry.price and GetCoinTextureString then
         sub = (sub ~= "" and sub .. "  " or "") .. GetCoinTextureString(d.entry.price)
     end
-    self.tagName:SetText(hit and (c.name or "") or "")
-    self.tagSub:SetText(hit and sub or "")
-    self.tagBg:SetShown(hit)
-    if hit then
+    local look = Look()
+    self.plate:SetShown(hit and look ~= nil)
+    if look then
+        -- (a plate: What they sell's dress, the name white and what they are grey; or the panel's glass, the name in
+        -- the title's gold and the rest quiet)
+        self.tagName:SetText("")
+        self.tagSub:SetText("")
+        self.tagBg:Hide()
+        if hit then
+            local p, log = self.plate, look == "onelog"
+            if log then
+                p:SetBackdrop(nil)
+                p.glass = p.glass or MakeGlass(p, 8)
+                p.glass:SetShown(true)
+                p.name:SetTextColor(LOG.gold[1], LOG.gold[2], LOG.gold[3])
+                p.sub:SetTextColor(LOG.faint[1], LOG.faint[2], LOG.faint[3])
+            else
+                if p.glass then p.glass:SetShown(false) end
+                p:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                    edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+                p:SetBackdropColor(0.08, 0.067, 0.05, 0.96)
+                p:SetBackdropBorderColor(0.48, 0.42, 0.30)
+                p.name:SetTextColor(1, 1, 1)
+                p.sub:SetTextColor(0.62, 0.62, 0.62)
+            end
+            p.name:SetText(c.name or "")
+            p.sub:SetText(sub)
+            p.sub:SetShown(sub ~= "")
+            local w = math.max(p.name:GetStringWidth(), sub ~= "" and p.sub:GetStringWidth() or 0) + 18
+            local h = p.name:GetStringHeight() + (sub ~= "" and p.sub:GetStringHeight() + 2 or 0) + 14
+            p:ClearAllPoints()
+            p:SetPoint("TOP", self, "BOTTOM", 0, -3)
+            p:SetSize(w, h)
+        end
+    else
+        self.tagName:SetText(hit and (c.name or "") or "")
+        self.tagSub:SetText(hit and sub or "")
+        self.tagBg:SetShown(hit)
+    end
+    if hit and not look then
         local w = math.max(self.tagName:GetStringWidth(), self.tagSub:GetStringWidth()) + 10
         local h = self.tagName:GetStringHeight() + (sub ~= "" and self.tagSub:GetStringHeight() + 1 or 0) + 6
         self.tagBg:ClearAllPoints()
@@ -566,11 +791,21 @@ function BFISearchProviderMixin:RefreshAllData()
     local map = self:GetMap()
     local mapID = map:GetMapID()
     if not mapID then return end
+    -- (one ring a place: a result within a short way of a ring already laid gets none. The user, 6 Dec, of two rings
+    -- stacked round Buliwyf Stonehand in Ironforge: "This needs to calm down abit")
+    local laid = {}
     for k = 0, 2 do
         local c = found.list[found.step + k]
         if not c then break end
         local x, y = OnMap(c, mapID)
-        if x then pcall(map.AcquirePin, map, "BFISearchPinTemplate", { c = c, rank = k, entry = found.entry }, x, y) end
+        local near = false
+        for _, p in ipairs(laid) do
+            if x and (x - p[1]) ^ 2 + (y - p[2]) ^ 2 < 0.03 ^ 2 then near = true break end
+        end
+        if x and not near then
+            laid[#laid + 1] = { x, y }
+            pcall(map.AcquirePin, map, "BFISearchPinTemplate", { c = c, rank = k, entry = found.entry }, x, y)
+        end
     end
 end
 
@@ -604,8 +839,14 @@ local function Row(i)
     r.label = Text(r, "GameFontHighlight", 1, 1, 1)
     r.label:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
     r.label:SetPoint("RIGHT", r.right, "LEFT", -6, 0)
+    r.band = MakeBand(r)   -- (One log's look: the log's soft band in place of the block)
+    function r:Lit(on)
+        local log = Look() == "onelog"
+        self.hl:SetShown(on and not log and true or false)
+        self.band:SetShown(on and log and true or false)
+    end
     r:SetScript("OnEnter", function(self)
-        self.hl:Show()
+        self:Lit(true)
         if self.entry and self.entry.item and GameTooltip.SetItemByID then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             pcall(GameTooltip.SetItemByID, GameTooltip, self.entry.item)
@@ -613,7 +854,7 @@ local function Row(i)
         end
     end)
     r:SetScript("OnLeave", function(self)
-        self.hl:SetShown(self.first and true or false)
+        self:Lit(self.first)
         GameTooltip:Hide()
     end)
     r:SetScript("OnClick", function(self) Pick(self.entry) end)
@@ -625,20 +866,49 @@ local function Head(i)
     local h = heads[i]
     if not h then
         h = Text(box, "GameFontNormalSmall", 1, 0.82, 0)
+        -- (One log's look: a brass diamond before it, a rule fading out after it)
+        h.dia = box:CreateTexture(nil, "ARTWORK")
+        h.dia:SetTexture(ns.MEDIA .. "World\\WorldDiamond")
+        h.dia:SetSize(5, 5)
+        h.dia:SetVertexColor(LOG.brass[1], LOG.brass[2], LOG.brass[3], 0.95)
+        h.dia:SetPoint("RIGHT", h, "LEFT", -5, 0)
+        h.rule = box:CreateTexture(nil, "ARTWORK")
+        h.rule:SetHeight(1)
+        Grad(h.rule, "HORIZONTAL", LOG.brass, 0.6, 0)
         heads[i] = h
     end
     return h
+end
+-- a group's head as the look writes it: the game's small gold, or the log's engraved
+local function DressHead(h, name)
+    local log = Look() == "onelog"
+    local font, _, flags = GameFontNormalSmall:GetFont()
+    if log then
+        h:SetFont(font, 9, flags or "")
+        h:SetText(Spaced(name))
+        h:SetTextColor(LOG.head[1], LOG.head[2], LOG.head[3])
+        h.rule:ClearAllPoints()
+        h.rule:SetPoint("LEFT", h, "LEFT", (h:GetStringWidth() or 0) + 8, 0)
+        h.rule:SetPoint("RIGHT", box, "RIGHT", -12, 0)
+    else
+        h:SetFontObject(GameFontNormalSmall)
+        h:SetText(name)
+        h:SetTextColor(1, 0.82, 0)
+    end
+    h.dia:SetShown(log)
+    h.rule:SetShown(log)
 end
 
 local first  -- the line Enter picks
 local function Refresh()
     if not (box and box:IsShown()) then return end
     for _, r in ipairs(rows) do r:Hide() end
-    for _, h in ipairs(heads) do h:Hide() end
+    for _, h in ipairs(heads) do h:Hide() h.dia:Hide() h.rule:Hide() end
     local q = strtrim(edit:GetText() or ""):lower()
     box.hint:SetShown(q == "")
     edit.placeholder:SetShown(q == "")
     first = nil
+    local log = Look() == "onelog"
     local y, nr, nh = -34, 0, 0
     if q ~= "" then
         local groups = Matches(q)
@@ -646,9 +916,9 @@ local function Refresh()
             if #list > 0 then
                 nh = nh + 1
                 local h = Head(nh)
-                h:SetText(GROUPS[g])
                 h:ClearAllPoints()
-                h:SetPoint("TOPLEFT", 10, y - 2)
+                h:SetPoint("TOPLEFT", log and 21 or 10, y - (log and 4 or 2))
+                DressHead(h, GROUPS[g])
                 h:Show()
                 y = y - HEAD
                 for _, e in ipairs(list) do
@@ -657,16 +927,18 @@ local function Refresh()
                     r.entry = e
                     r.icon:SetTexture(e.icon or 134400)
                     local label = e.label
-                    if e.quality and GetItemQualityColor then
+                    -- (One log's look: the panel's words where the game's would be white; an item's quality colour stays)
+                    local white = log and LOG.text or { 1, 1, 1 }
+                    if e.quality and GetItemQualityColor and e.quality ~= 1 then
                         local cr, cg, cb = GetItemQualityColor(e.quality)
-                        r.label:SetTextColor(cr or 1, cg or 1, cb or 1)
+                        r.label:SetTextColor(cr or white[1], cg or white[2], cb or white[3])
                     else
-                        r.label:SetTextColor(1, 1, 1)
+                        r.label:SetTextColor(white[1], white[2], white[3])
                     end
                     r.label:SetText(label)
                     r.right:SetText(e.price and GetCoinTextureString and GetCoinTextureString(e.price) or "")
                     r.first = nr == 1
-                    r.hl:SetShown(r.first)
+                    r:Lit(r.first)
                     r:ClearAllPoints()
                     r:SetPoint("TOPLEFT", 5, y)
                     r:Show()
@@ -681,7 +953,9 @@ local function Refresh()
             y = y - 20
         end
     else
-        y = y - 20
+        -- (the hint in as many lines as it takes: one line ran past the box's edge. The user, 29 Nov: "Grey text
+        -- overruns the edge")
+        y = y - math.max(20, (box.hint:GetStringHeight() or 12) + 8)
     end
     box.none:SetShown(q ~= "" and nr == 0)
     box:SetHeight(-y + 6)
@@ -747,7 +1021,17 @@ local function MakeBox()
 
     box.hint = Text(box, "GameFontDisableSmall", 0.55, 0.55, 0.55)
     box.hint:SetPoint("TOPLEFT", 10, -36)
+    box.hint:SetWidth(W - 20)
+    box.hint:SetWordWrap(true)
     box.hint:SetText("A trainer, a service, an item a vendor sells, a zone or a place.")
+    -- (One log's look: the panel's glass, and a brass line to write on in place of the field's box)
+    box.glass = MakeGlass(box, 10)
+    edit.line = edit:CreateTexture(nil, "ARTWORK")
+    edit.line:SetHeight(1)
+    edit.line:SetPoint("BOTTOMLEFT", 4, 0)
+    edit.line:SetPoint("BOTTOMRIGHT", -10, 0)
+    Grad(edit.line, "HORIZONTAL", LOG.brass, 0.75, 0.1)
+    edit.line:Hide()
     box.none = Text(box, "GameFontDisableSmall", 0.55, 0.55, 0.55)
     box.none:SetText("Nothing we know of by that name.")
 
@@ -796,8 +1080,92 @@ local function MakeBar(map)
         if found and found.list and #found.list > 0 then Go((found.step - 2) % #found.list + 1) end
     end)
     bar.prev:SetPoint("RIGHT", bar.next, "LEFT", 0, 0)
+    -- (One log's look: the panel's glass, and an x to clear in the log's link colour, lit under the pointer)
+    bar.glass = MakeGlass(bar, 8)
+    bar.x = CreateFrame("Button", nil, bar)
+    bar.x:SetSize(16, 18)
+    bar.x:SetPoint("RIGHT", -4, 0)
+    bar.x.t = bar.x:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    bar.x.t:SetPoint("CENTER", 0, 1)
+    bar.x.t:SetText("x")
+    bar.x.t:SetTextColor(LOG.link[1], LOG.link[2], LOG.link[3])
+    bar.x:SetScript("OnEnter", function(self) self.t:SetTextColor(LOG.lit[1], LOG.lit[2], LOG.lit[3]) end)
+    bar.x:SetScript("OnLeave", function(self) self.t:SetTextColor(LOG.link[1], LOG.link[2], LOG.link[3]) end)
+    bar.x:SetScript("OnClick", Clear)
+    bar.x:Hide()
     bar:Hide()
     ns.debugFrames.searchBar = bar
+end
+
+-- the box's and the bar's dress for the look picked (One log's, where One log is; the test bench's One log tab picks); nil, as it was
+local function Dress()
+    if not (box and bar) then return end
+    local look = Look()
+    local log = look == "onelog"
+    -- the box: What they sell's dress already (as now and "info"), or the panel's glass
+    if log then
+        box:SetBackdrop(nil)
+        edit:SetBackdrop(nil)
+    else
+        box:SetBackdrop(DRESS)
+        box:SetBackdropColor(0.08, 0.067, 0.05, 0.96)
+        box:SetBackdropBorderColor(0.48, 0.42, 0.30)
+        edit:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        edit:SetBackdropColor(0, 0, 0, 0.6)
+        edit:SetBackdropBorderColor(0.3, 0.26, 0.18)
+    end
+    box.glass:SetShown(log)
+    edit.line:SetShown(log)
+    -- the bar
+    bar.glass:SetShown(log)
+    if look == "info" then
+        bar:SetBackdrop(DRESS)
+        bar:SetBackdropColor(0.08, 0.067, 0.05, 0.96)
+        bar:SetBackdropBorderColor(0.48, 0.42, 0.30)
+        bar:SetHeight(28)
+    elseif log then
+        bar:SetBackdrop(nil)
+        bar:SetHeight(24)
+    else
+        bar:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+        bar:SetBackdropColor(0.04, 0.03, 0.02, 0.9)
+        bar:SetBackdropBorderColor(0.42, 0.35, 0.23)
+        bar:SetHeight(24)
+    end
+    -- the arrows: the log's brass chevrons (both looks), or the old page arrows. The user: "Old arrows"
+    for k, b in ipairs({ bar.prev, bar.next }) do
+        if look then
+            Chevron(b, k == 2)
+            b:SetSize(14, 18)
+            local tex = b:GetNormalTexture()
+            local c = log and LOG.link or { 1, 0.82, 0 }
+            if tex then tex:SetVertexColor(c[1], c[2], c[3]) end
+        else
+            local t = k == 1 and "Interface\\Buttons\\UI-SpellbookIcon-PrevPage" or "Interface\\Buttons\\UI-SpellbookIcon-NextPage"
+            b:SetNormalTexture(t .. "-Up")
+            b:SetPushedTexture(t .. "-Down")
+            b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+            b:SetSize(22, 22)
+        end
+    end
+    bar.prev:ClearAllPoints()
+    bar.next:ClearAllPoints()
+    -- the close: one that fits its frame (the user: "X too big for its frame"), or the log's x
+    bar.close:SetShown(not log)
+    bar.x:SetShown(log)
+    bar.close:SetSize(look == "info" and 20 or 22, look == "info" and 20 or 22)
+    bar.close:ClearAllPoints()
+    bar.close:SetPoint("RIGHT", look == "info" and -4 or -1, 0)
+    local closer = log and bar.x or bar.close
+    bar.next:SetPoint("RIGHT", closer, "LEFT", look and -6 or 0, 0)
+    bar.prev:SetPoint("RIGHT", bar.next, "LEFT", look and -4 or 0, 0)
+end
+function ns.SearchLookChanged()
+    Dress()
+    if box and box:IsShown() then Refresh() end
+    UpdateBar()
+    Redraw()
 end
 
 -- Out of the Lab for 1.3 on 2026-11-14 (the user: "Map search comes"). Its switch is the addon's own, a map
@@ -879,6 +1247,7 @@ local function Setup(map)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     MakeBox()
     MakeBar(map)
+    Dress()
     ns.HoldToMove(button, "search")
     ns.debugFrames.searchButton = button
 

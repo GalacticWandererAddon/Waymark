@@ -38,6 +38,8 @@ local function HomeMap()
     end
     return C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
 end
+-- (MapControls NormalSize: the shape of the map is your own zone's, whichever map is on view)
+ns.HomeMapID = HomeMap
 
 function ns.HomeMapName()
     local info = C_Map.GetMapInfo(HomeMap() or 0)
@@ -337,6 +339,12 @@ local function OnCanvasClick(map, button, nx, ny, menu)
         if IsModifierKeyDown() and not menu then return true end
         if not menu then
             if ns.InkMenuAt and ns.InkMenuAt() then return true end
+            -- (a place's name or tick of the Lab's quest marks: its quests in the log. Lab/ToldStroke.lua; the user, 6 Dec:
+            -- "Right click still doesnt give a menu on the name": the canvas's right click comes here, not to Controls.lua)
+            if ns.ToldBlendPlaceMenu then
+                local ok, took = pcall(ns.ToldBlendPlaceMenu)
+                if ok and took then return true end
+            end
             if ns.QuestGroundMenuAt and ns.QuestGroundMenuAt() then return true end  -- (a quest's ground: its menu)
             if ns.QuillOut() then
                 ns.MapMenu(ns.MapOut, "zoom out")
@@ -451,6 +459,9 @@ function ns.SetupBrowse(map)
     -- when there is no zone to keep. Carried by a boat or zeppelin (Boats.lua) the continent is the right
     -- map, with the ships on it: it shows as before, and comes as soon as the ride is known (the ticker
     -- below). (browse.holdZone = false: off; no settings row.)
+    -- The zone is kept in the settings too (browse.lastZone): a /reload on the tram forgot it, and the map came
+    -- back as the whole world, sized for it (the user, 2026-12-06: "taking the tram, reloading on it, map is
+    -- suddenly huge and continent").
     local lastZone
     local WIDE = { [T.Cosmic or -1] = true, [T.World or -2] = true, [T.Continent or -3] = true }
     local function Riding() return ns.BoatRiding and ns.BoatRiding() or false end
@@ -465,7 +476,9 @@ function ns.SetupBrowse(map)
         local kind = info and info.mapType
         if kind == T.Zone and T.Zone then
             lastZone = id
-        elseif kind and WIDE[kind] and lastZone and Cfg().holdZone ~= false and not IsInInstance()
+            if Cfg().lastZone ~= id then Cfg().lastZone = id end
+        elseif kind and WIDE[kind] then lastZone = lastZone or Cfg().lastZone end
+        if kind and WIDE[kind] and lastZone and Cfg().holdZone ~= false and not IsInInstance()
                and id == HomeMap() and not (kind == T.Continent and Riding()) then
             Show(self, lastZone)
         end

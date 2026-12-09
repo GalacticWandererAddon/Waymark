@@ -70,6 +70,29 @@ local undocking
 local canvasFixes = 0  -- times the canvas had lost its place on screen (SetupDock)
 
 function ns.Docked() return applied ~= nil end
+
+-- A dev copy's record of the docked map leaving (WaymarkDB.dockLog, newest first, 15 kept): undocked or hidden,
+-- what called it and what was up then. The user, 2026-11-28: "Map closed on its own from docked. When i reloaded,
+-- its back undocked ... It happend when i was picking up a quest, its window over the map". Nothing in the code
+-- or the check showed what turned the dock off, so the next time is written down. Only with the dev bar
+-- (ns.DevCommands): nothing saved for players.
+local function DockLog(what)
+    if not (ns.DevCommands and WaymarkDB) then return end
+    if ns.Play then ns.Play("dock", what) end   -- (the Lab's play record: the same line, among everything else that happened)
+    local log = WaymarkDB.dockLog or {}
+    WaymarkDB.dockLog = log
+    local c = ns.db and ns.db.mapFrame
+    table.insert(log, 1, {
+        at = date("%Y-%m-%d %H:%M:%S"), what = what, on = Cfg().on and true or false,
+        lent = c and c.dockLent and true or false, world = ns.WorldMapUp and ns.WorldMapUp() or false,
+        quest = QuestFrame and QuestFrame:IsShown() or false, gossip = GossipFrame and GossipFrame:IsShown() or false,
+        fight = InCombatLockdown() and true or false,
+        stack = debugstack and debugstack(3, 12, 0) or "",
+    })
+    while #log > 15 do table.remove(log) end
+end
+local logHooked
+ns.DockLog = DockLog
 -- The docked shape (dock.shape; a CurseForge player's ask, 2026-11-08, mockups\minimap-shapes.html):
 -- the minimap stays square, a mask cuts its top and bottom, or its sides (it hides the minimap's blips
 -- and edge arrows past the cut too, tried on Forever), and the square is the rectangle left
@@ -447,13 +470,13 @@ local function PlaceMinimap()
     local bx, b = Bands(side)
     local spot = Cfg().spot  -- (where you dragged it by the header: its top-right, UI units)
     if spot then
-        -- (on the screen, as shown, the frame round it too, its border and header: a spot dragged at another
-        -- resolution or UI scale may lie past it, and only the square itself was held on before)
+        -- (the square itself on the screen; its border and header may hang past the edge, where you put
+        -- them. 1.3.3 held those on too, and a square tucked into the corner came out pulled down and left
+        -- and couldn't be dragged back, a player on CurseForge, 2026-11-26)
         local e = Box():GetEffectiveScale() / UIParent:GetEffectiveScale()
         local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-        local ml, mr, mt, mb = FrameMargins()
-        spot = { math.min(sw - mr, math.max(spot[1], Box():GetWidth() * e + ml)),
-                 math.min(sh - mt, math.max(spot[2], Box():GetHeight() * e + mb)) }
+        spot = { math.max(math.min(Box():GetWidth() * e, sw), math.min(spot[1], sw)),
+                 math.min(sh, math.max(spot[2], math.min(Box():GetHeight() * e, sh))) }
         local k = UIParent:GetEffectiveScale() / mm:GetEffectiveScale()
         mm:ClearAllPoints()
         mm:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", spot[1] * k + bx, spot[2] * k + b)
@@ -506,6 +529,7 @@ local function Square()
         a.offRight, a.offTop = a.right - c:GetRight() * ce, a.top - c:GetTop() * ce
     end
     applied = a
+    if ns.Play then ns.Play("dock", "undocked", "docked") end   -- (the Lab's play record; no build has it)
     -- (a folded map opens as it docks: nothing folds it docked, Collapse.lua)
     if ns.UnfoldForWorld then ns.Safe("Dock unfold", ns.UnfoldForWorld) end
     -- (clear view stands aside while docked: no rim, the zone cut away and the picture faded made the
@@ -584,6 +608,7 @@ local function Unsquare()
     if ns.DockPatchOff then ns.DockPatchOff() end
     local mm, a = Minimap, applied
     applied = nil
+    if not Cfg().on then DockLog("undocked") end
     if ns.ApplyClearView then C_Timer.After(0, ns.ApplyClearView) end   -- (clear view back, if on)
     -- (the dungeon's minimap face ends with the dock: docked again, the square was the minimap face
     -- with the dungeon map's floor name hidden, the user)
@@ -714,6 +739,7 @@ function ns.DockMapUnder(on)
     RaiseMap(map)
     if not on and sc then sc:SetFrameStrata(map:GetFrameStrata()) end
     if chrome then PutBack() end
+    if ns.HoldBorderLevels then ns.HoldBorderLevels() end   -- (our frame's corners over the art at once: Style.lua)
     if not on then
         chrome = nil
         if ns.ApplyChromeScale then C_Timer.After(0, ns.ApplyChromeScale) end  -- (the header and X over the map)
@@ -786,7 +812,11 @@ local function PlaceRim(map)
             end)
             f:SetScript("OnEnter", function(self)
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                ns.Hints({ { "Right-click", "the map's menu" }, { "Drag", "move it" } })
+                -- (locked, a drag does nothing: say so and how to undo it, not "Drag". A player thought the
+                -- update had broken the drag, 2026-11-26)
+                local locked = ns.db.mapFrame and ns.db.mapFrame.locked
+                if locked then GameTooltip:AddLine("Locked in place: right-click, then unlock the map", 1, 1, 1, true) end
+                ns.Hints({ { "Right-click", "the map's menu" }, not locked and { "Drag", "move it" } or nil })
                 GameTooltip:Show()
             end)
             f:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -996,8 +1026,14 @@ local function LowerMap(map)
     map:SetFrameStrata(was.strata)
     -- (a change of strata leaves the frames inside the map in a muddle: the frame set's corner art lay under
     -- the map's picture after window > docked > drag > window, and a click on the map, which raises it, put
-    -- it right: the user, 2026-11-15. So the map is raised here, as that click does.)
-    pcall(map.Raise, map)
+    -- it right: the user, 2026-11-15. The border's levels are held again here (Style.lua ns.HoldBorderLevels,
+    -- named ns.ResortBorders); the map itself is not raised: a raise was tried on 15 and 28 Nov and did not hold.
+    -- THE CORNERS ARE NOT SOLVED (30 Nov): six tries, none proven. Before touching this, read the card "Map art
+    -- over the border corners" (its Tried and Do not lists). Never move the map's or the border's strata or
+    -- levels here: the docked minimap's blips hang on them.
+    -- Overtaken 30 Nov: this note blamed the raise for the world map's bar showing only on hover (the user,
+    -- 29 Nov). A guess: with the raise gone the bar still hid; its own level did it (09d1057a, mended c446bf62).)
+    if ns.ResortBorders then ns.ResortBorders() end
     -- (and again once the rest of the undocking is done, and a moment later: the raise above comes before
     -- the buttons go back, the scroll area's strata is set and the rim is placed, and the corners still lay
     -- under the picture after it, the user that day. Not while it has been docked again meanwhile.)
@@ -1007,11 +1043,21 @@ local function LowerMap(map)
         -- the levels say)
         local sc = map.ScrollContainer
         if sc and sc:GetFrameStrata() ~= map:GetFrameStrata() then sc:SetFrameStrata(map:GetFrameStrata()) end
-        pcall(map.Raise, map)
+        if ns.ResortBorders then ns.ResortBorders() end
+        if ns.MapViewRefresh then ns.MapViewRefresh() end   -- (the picture's view made again: MapControls.lua)
         if ns.UpdateStyle then pcall(ns.UpdateStyle) end
     end
     C_Timer.After(0, Again)
     C_Timer.After(0.3, Again)
+    -- (the dev copy's record: a second after undocking, what draws over the frame's corners, if anything; the
+    -- user, 29 Nov, the art over them "after an undocking" the sixth time: Check.lua ns.OverCorners)
+    if ns.DevCommands then
+        C_Timer.After(1, function()
+            if mapWas or not ns.OverCorners then return end
+            local ok, text = ns.OverCorners()
+            if ok ~= nil then DockLog((ok and "corners clear" or "OVER THE CORNERS") .. ": " .. text) end
+        end)
+    end
     -- a map you'd never moved hangs off its tab again
     local pos = ns.db.mapFrame.pos
     if not (pos and pos.kind == "topleft") and was.points[1] then
@@ -1258,7 +1304,7 @@ local function ApplyFace()
     -- (the hour's tint looks once a second: art laid for the new side showed its plain colour till then)
     if ns.UpdateMapHour then
         ns.UpdateMapHour()
-        C_Timer.After(0, ns.UpdateMapHour)
+        C_Timer.After(0, function() ns.UpdateMapHour() end)   -- (a closure: see MapHour.lua's OnMapChanged)
     end
 end
 ns.DockRefreshFace = ApplyFace
@@ -2276,6 +2322,10 @@ function ns.ApplyDock()
     -- (Forever offers no corner setting since 8 Nov; 1.2.0 to 1.2.2 shipped it on, and a saved one kept early
     -- players' squares in the screen's corner with no row to undo it: the minimap's spot there, 2026-11-24)
     if ns.FOREVER and Cfg().corner then Cfg().corner = false end
+    if BattlefieldMapFrame and not logHooked then
+        logHooked = true
+        BattlefieldMapFrame:HookScript("OnHide", function() if applied then DockLog("hidden while docked") end end)
+    end
     if InCombat() then pending = true return end
     pending = nil
     -- (docked afresh: the minimap is put back under the square again, whoever held it before)

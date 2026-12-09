@@ -13,40 +13,56 @@ local _, ns = ...
 --   Places: CAMPS below, { zone map, x, y } in percent; WaymarkDB.campEdits[id] over them (dev: /waymark camp <id>
 --   puts one where the cursor is on the map, or where you stand; in the dev copy, Ctrl + drag a campfire;
 --   /waymark camp list prints them; tools/bake_camps.py writes them into this table for shipping).
+--   The fire (redrawn 2026-12-06, the user's pick from mockups/book-camp/sheet-sharp.jpg: "Youre right. redrawn is
+--   better."): two crossed logs, one solid flame with a pale tongue left in it, a short thread of smoke (tools/
+--   camp_glyph.py). The dusk light (CampLight.lua, out of the Lab 2026-12-08: the land round it lit after dusk, the
+--   tongue an ember) lays itself on the fires drawn here, through ns.CampsShown and ns.CampsDrawn; with the map's
+--   night off, or where CampLight.lua is not loaded (Era), nothing.
 
 -- Where a camp goes (the user, 2026-11-14): where the page's drawing shows it. Where the drawing names no spot, a
 -- sensible place to camp outside the dungeon, or the nearest small town. Never in the middle of a busy town,
 -- where the pointer rests on quest givers (its tooltip must not come up by accident), and clear of other pins.
+-- On flat, dry ground: never up a slope, on a cliff's rim or in the water (all checked against the game's terrain,
+-- 2026-11-26: ten were up slopes or on cliffs, two in a lake, Stratholme's in New Avalon).
 local CAMPS = {
     deadmines   = { 1436, 59.6, 50.6 },  -- the foot of Sentinel Hill, on the road in from Lakeshire
     wailing     = { 1413, 49.5, 38.6 },  -- the oasis under the caverns' rock (the drawing)
     ragefire    = { 1411, 46.4, 14.8 },  -- before Orgrimmar's gate (the drawing: three figures walking in)
-    thanes      = { 1426, 54.6, 37.2 },  -- under Ironforge's gates, in the snow
-    ruins       = { 1420, 67.6, 62.6 },  -- off the Bulwark road, east of the old capital (an Alliance company: never by Brill)
-    shadowfang  = { 1421, 47.6, 64.0 },  -- off the Pyrewood road, short of the village (worgen by night), the keep above
+    thanes      = { 1426, 53.0, 36.9 },  -- before Ironforge's gates, in the snow, the ramp going down (was on the mountain above; 6 Dec off the ramp's painted line, onto the flat forecourt)
+    ruins       = { 1420, 67.5, 63.0 },  -- off the Bulwark road, east of the old capital (an Alliance company: never by Brill)
+    shadowfang  = { 1421, 49.0, 68.5 },  -- by the Pyrewood road, short of the village (worgen by night), the keep above (not up the crag; 6 Dec off the road's bend, on the flat inside its loop)
     blackfathom = { 1440, 17.0, 21.7 },  -- Zoram Strand, the arch in the surf (the drawing; the page names Auberdine, a day behind)
     stockade    = { 1453, 41.5, 59.0 },  -- Stormwind, the canals
-    excavation  = { 1437, 38.0, 51.0 },  -- Whelgar's dig
+    excavation  = { 1437, 35.4, 50.6 },  -- below Whelgar's dig, on the low ground (the drawing sees the dig from below)
     gnomeregan  = { 1426, 45.0, 50.2 },  -- Kharanos' edge (the drawing is Kharanos: the tower and the lodge)
-    dalaran     = { 1416, 20.5, 86.0 },  -- the lake shore below Dalaran
-    kraul       = { 1413, 49.4, 84.2 },  -- Bael Modan's edge: the Explorers' League dig by the thorns (Alliance dwarves, not Dark Iron)
+    dalaran     = { 1416, 37.6, 13.8 },  -- Lordamere Lake's north-east shore, the city across the water (the drawing)
+    kraul       = { 1413, 48.8, 84.6 },  -- Bael Modan's edge: the Explorers' League dig by the thorns (Alliance dwarves, not Dark Iron)
     monastery   = { 1420, 79.3, 41.6 },  -- Faol's Rest, under the monastery (they come north from the Bulwark)
-    downs       = { 1413, 47.2, 90.0 },  -- below the Kraul
-    uldaman     = { 1418, 42.6, 18.2 },  -- the Badlands, the dig
+    downs       = { 1413, 45.8, 90.4 },  -- below the Kraul (off the painted name)
+    uldaman     = { 1418, 42.4, 19.6 },  -- the Badlands, below the dig (flat ground, not the slope)
     zulfarrak   = { 1446, 47.2, 24.6 },  -- the dunes between Gadgetzan and the troll city
-    maraudon    = { 1443, 33.6, 56.6 },  -- the Valley of Spears
-    temple      = { 1435, 63.0, 52.5 },  -- the Pool of Tears' west shore, the temple in the lake (the drawing)
-    depths      = { 1427, 36.2, 33.4 },  -- under Thorium Point, the mountain ahead
-    spire       = { 1428, 80.6, 66.4 },  -- west of Morgan's Vigil, the spire in sight
-    diremaul    = { 1444, 55.6, 46.4 },  -- the road in under the great trees, the ruin ahead
-    scholomance = { 1422, 59.0, 79.0 },  -- Darrowmere's shore, Caer Darrow across the water
-    stratholme  = { 1423, 78.6, 63.0 },  -- outside Light's Hope
+    maraudon    = { 1443, 30.0, 66.1 },  -- the Valley of Spears, south of the door, a knoll between (clear of the centaur camps)
+    temple      = { 1435, 62.1, 52.0 },  -- the Pool of Tears' west shore, the temple in the lake (the drawing)
+    depths      = { 1427, 35.4, 36.2 },  -- under Thorium Point, the mountain ahead
+    spire       = { 1428, 80.0, 64.4 },  -- west of Morgan's Vigil, the spire in sight
+    diremaul    = { 1444, 55.6, 47.0 },  -- the road in under the great trees, the ruin ahead
+    scholomance = { 1422, 57.2, 80.2 },  -- Darrowmere's shore, Caer Darrow across the water
+    stratholme  = { 1423, 70.0, 49.5 },  -- outside Light's Hope, west of the chapel (78.6, 63 was the old map's: New Avalon here)
+}
+-- The hover's first line is information: the place the fire stands, in the game's own names. It is the page's own
+-- line under its heading, except where that names somewhere else (the user, 2026-11-26: "If its tooltip info change
+-- it to the placename ... If its bookwriting, leave it"): the page keeps its words, the hover says where you are.
+local PLACE = {
+    wailing     = "Lushwater Oasis, the Barrens",      -- (the page: "Ratchet, the Barrens")
+    blackfathom = "The Zoram Strand, Ashenvale",       -- (the page: "Auberdine, Darkshore")
+    diremaul    = "Dire Maul, Feralas",                 -- (the page: "Feathermoon, Feralas")
+    dalaran     = "Dandred's Fold, Alterac Mountains",  -- (the page: "the lake shore below Dalaran"; the fire is across the lake)
 }
 local GLYPH = ns.MEDIA .. "Notes\\Camp"
 local BROWN, DEEP = { 0.27, 0.16, 0.07 }, { 0.15, 0.19, 0.25 }  -- (as Ink.lua's sepia and blue-black on maps)
 -- (the small fire and its thread of smoke, with the map zoomed out; zoomed in it grows with the land, though
 -- less than the land does: 14 x 7 at every zoom was too small to find, the user's first look)
-local TALL, WIDE = 20, 14   -- (Camp.tga is 44 x 64)
+local TALL, WIDE = 20, 14   -- (Camp.tga is 28 x 40, twice this: the small-art rule, so the game's filter keeps the line)
 local HOVER = 0.35         -- (seconds the pointer must rest on it before its tooltip: never by accident)
 
 local map, host
@@ -91,11 +107,53 @@ local function On(mapID)
     return out
 end
 
+-- The camp's tooltip in our glass (One log on; OneLog.lua's ns.GlassTip): the user's own design, 5 Dec, of
+-- mockups/tooltips/other-tips-1.jpg (row 5): "Keep 'Sentinel Hill, three days from Lakeshire' aka, their titles. Do
+-- it in its handwriting hand. under the title, smaller Page: Before (dungeon name). Linebreak. Asked of us: quests as
+-- shown on mockup." So: the line it has today, in the hand the book writes it in (Felipa, Notebook.lua's HAND), as
+-- written; the page's title faint and smaller under it; a gap; "Asked of us:"; the quests as our quest pins' rows,
+-- their state at the right. The clicks only with Shift.
+local CAMP_HAND = ns.MEDIA .. "Fonts\\Felipa-Regular.ttf"
+local function GlassTip(self)
+    local dg = self.dg
+    local b = dg.before
+    local shift = IsShiftKeyDown()
+    local head = { text = PLACE[dg.id] or b.where or "A camp", font = CAMP_HAND, size = 15, c = { 0.93, 0.84, 0.63 },
+                   plain = true, dia = false, wrap = true }
+    local rows = { { text = "Page: " .. (b.title or ("Before " .. (dg.title or dg.tab or dg.id))), c = "faint", at = "left", size = 10.5 } }
+    local ok, qs = pcall(ns.NotebookQuests or function() end, dg.instance)
+    if ok and qs and #qs > 0 then
+        rows[#rows + 1] = { text = "Asked of us:", c = "faint", at = "left", size = 10.5, gap = 7 }
+        for i, q in ipairs(qs) do
+            local okP, pv = pcall(ns.QuestPreview or error, q.quest)
+            local r = ns.GlassQuestRow(q.quest, q.state, okP and pv and pv.name or q.who or ("quest " .. tostring(q.quest)), true)
+            if i == 1 then r.gap = 1 end
+            rows[#rows + 1] = r
+        end
+    end
+    local lines = ns.HintLines and ns.HintLines({ { "Click", "the page" }, { "Right-click", "more" } }) or {}
+    if shift then
+        for i, h in ipairs(lines) do rows[#rows + 1] = { text = h, c = "faint", at = "left", gap = i == 1 and 4 or nil } end
+    end
+    ns.ShiftRefresh(self, GlassTip)
+    return ns.GlassTip(self, { kind = "camp", head = head, rows = rows, shift = #lines > 0 and not shift,
+                               map = map and map.GetMapID and map:GetMapID() or nil,
+                               scale = ns.GlassTipScale and ns.GlassTipScale(self) or 1 })
+end
+
 local function Tip(self)
     local dg = self.dg
     local b = dg.before
+    if ns.OneLog and ns.OneLog() and ns.GlassTip and ns.GlassQuestRow then
+        local ok, done = pcall(GlassTip, self)
+        if ok and done then
+            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            return
+        end
+        if not ok and ns.Log then ns.Log("The camp's glass tooltip failed, using the game's:", tostring(done)) end
+    end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(b.where or "A camp", 0.93, 0.82, 0.6, true)
+    GameTooltip:AddLine(PLACE[dg.id] or b.where or "A camp", 0.93, 0.82, 0.6, true)
     GameTooltip:AddLine(b.title or ("Before " .. (dg.title or dg.tab or dg.id)), 1, 1, 1)
     local ok, qs = pcall(ns.NotebookQuests or function() end, dg.instance)
     if ok and qs and #qs > 0 then
@@ -130,6 +188,7 @@ end
 local function Leave(self)
     self.over = (self.over or 0) + 1
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
     self.glyph:SetAlpha(0.85)
 end
 
@@ -137,6 +196,7 @@ end
 local function Click(self, button)
     if self.dragged and GetTime() - self.dragged < 0.3 then return end  -- (the end of a dev drag, not a click)
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
     self.over = (self.over or 0) + 1  -- (no tooltip over what the click brought up)
     local dg = self.dg
     if button == "RightButton" then
@@ -174,6 +234,7 @@ DragStart = function(self)
     if not (IsControlKeyDown() and self.W) then return end
     self.over = (self.over or 0) + 1
     GameTooltip:Hide()
+    if ns.GlassTipHide then ns.GlassTipHide(self) end
     self.moving = true
     self:SetScript("OnUpdate", Follow)
 end
@@ -201,6 +262,9 @@ local function Button()
         b.glyph = b:CreateTexture(nil, "ARTWORK")
         b.glyph:SetPoint("BOTTOM")
         b.glyph:SetTexture(GLYPH)
+        -- (no snapping to the screen's pixels: the fire is drawn smoothly at any size it grows to)
+        if b.glyph.SetSnapToPixelGrid then b.glyph:SetSnapToPixelGrid(false) end
+        if b.glyph.SetTexelSnappingBias then b.glyph:SetTexelSnappingBias(0) end
         b:SetScript("OnEnter", Enter)
         b:SetScript("OnLeave", Leave)
         b:SetScript("OnClick", Click)
@@ -245,6 +309,7 @@ local function Draw()
             for _, row in ipairs(list) do
                 local b = Button()
                 b.dg = row[1]
+                b.at = row[3]
                 b.glyph:SetVertexColor(row[2][1], row[2][2], row[2][3])
                 b.glyph:SetAlpha(0.85)
                 b.glyph:SetSize(WIDE * k, TALL * k)
@@ -259,6 +324,21 @@ local function Draw()
     end
     for k = used + 1, #buttons do buttons[k]:Hide() end
     if used == 0 then host:Hide() end
+    -- (the dusk light follows the fires as drawn: CampLight.lua; Era has no such file)
+    if ns.CampsDrawn then pcall(ns.CampsDrawn, map) end
+end
+
+-- the fires drawn now: { { id, x, y (percent of the map), button }, ... }
+function ns.CampsShown()
+    local out = {}
+    if not (host and host:IsShown()) then return out end
+    for k = 1, used do
+        local b = buttons[k]
+        if b and b:IsShown() and b.dg and b.at then
+            out[#out + 1] = { id = b.dg.id, x = b.at[2], y = b.at[3], button = b }
+        end
+    end
+    return out
 end
 
 local function Signature()

@@ -10,7 +10,12 @@ local _, ns = ...
 -- (ns.DockHoldSquare). It works in a fight too: the minimap can be sized in combat with no block (live).
 
 local RATE = 0.1
-local MIN_R, MAX_R = 0.12, 1.02   -- the map's scale against the minimap's: past these, no patch
+-- the map's scale against the minimap's: past these, no patch. Closer in than the minimap's closest zoom it would
+-- have to be bigger than the square, and its marks then lie outside our map, over the border and the world. A mask
+-- to cut it back was tried (26 Nov, 4f3f897e) and reverted the same day: it doesn't trim the minimap's quest "!",
+-- which stood below the map in the user's shot. Hidden there, as built.
+local MIN_R, MAX_R = 0.12, 1.02
+local SETTLE, SETTLE_IN = 0.55, 0.15   -- seconds: after a zoom step of the minimap's, its marks hidden, then faded in
 local HOLD = 0.03   -- of the minimap's side: room to spare before a wider zoom is taken back (no flicker)
 local STRATA_N = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 
@@ -107,10 +112,11 @@ function ns.DockPatchInfo()
     local m = mm:GetEffectiveScale()
     local cx, cy = mm:GetCenter()
     local a = fit.ask
-    return ("%s; under %s; minimap draws you %s, seen %s, parent %s; ratio %s; minimap %s/%d alpha %.2f size %.0f at %.0f,%.0f, map %s/%d; "
+    return ("%s; under %s; hidden under the map %s; minimap draws you %s, seen %s, parent %s; ratio %s; minimap %s/%d alpha %.2f size %.0f at %.0f,%.0f, map %s/%d; "
         .. "fit: zoom %s (widest %s), room %.2f of its side; asked %s, got %s; moved %d frames in a row; minimap %s; "
         .. "last hidden: %s"):format(
-        held and "on" or ("off: " .. tostring(WhyNot(map))), tostring(under), tostring(drawsYou), tostring(MinimapSeen()),
+        held and "on" or ("off: " .. tostring(WhyNot(map) or "wanted")), tostring(under),
+        tostring(ns.DockMinimapCovered and ns.DockMinimapCovered()), tostring(drawsYou), tostring(MinimapSeen()),
         tostring(mm:GetParent() and mm:GetParent():GetName()), r and ("%.2f"):format(r) or "none",
         mm:GetFrameStrata(), mm:GetFrameLevel(), mm:GetEffectiveAlpha(), mm:GetWidth(), mm:GetLeft() or 0, mm:GetBottom() or 0,
         map and map:GetFrameStrata() or "?", map and map:GetFrameLevel() or 0,
@@ -218,6 +224,8 @@ function ns.DockPatchOff()
     if Locked(Minimap) then return end   -- (in a fight with a protected minimap: the ticker tries again after it)
     local mm, h = Minimap, held
     held = nil
+    fit.settleAt = nil
+    if mm:GetAlpha() ~= 1 then mm:SetAlpha(1) end   -- (a zoom step's wait cut short: the minimap whole again)
     if mm.SetPropagateMouseClicks then
         Propagate(false)
         mm:SetScript("OnMouseUp", gameUp)
@@ -392,14 +400,19 @@ local function Place(map)
     if a then
         local cx, cy = mm:GetCenter()
         local tol = 2 / m
-        local off = not cx or math.abs(cx - a[1]) > tol or math.abs(cy - a[2]) > tol or math.abs(mm:GetWidth() - a[3]) > tol
+        -- (pinned to the map: where it should be now is the map's corner now and the same offset, the map glides)
+        local ex, ey = a[1], a[2]
+        if a.pinned then ex, ey = canvas:GetLeft() * c / m + a.rx, canvas:GetBottom() * c / m + a.ry end
+        local off = not cx or math.abs(cx - ex) > tol or math.abs(cy - ey) > tol or math.abs(mm:GetWidth() - a[3]) > tol
         fit.strikes = off and fit.strikes + 1 or 0
     end
     -- (the minimap's whole side: a tall docked shape's box is narrower)
     local fw = ns.DockShapeFracs and ns.DockShapeFracs() or 1
     local full = square:GetWidth() / fw * square:GetEffectiveScale() / m
-    local x = (canvas:GetLeft() + pos.x * canvas:GetWidth()) * c / m
-    local y = (canvas:GetBottom() + (1 - pos.y) * canvas:GetHeight()) * c / m
+    -- (you, from the map's bottom-left corner, minimap units)
+    local rx, ry = pos.x * canvas:GetWidth() * c / m, (1 - pos.y) * canvas:GetHeight() * c / m
+    local x = canvas:GetLeft() * c / m + rx
+    local y = canvas:GetBottom() * c / m + ry
     local q = square:GetEffectiveScale() / m
     -- (from you to the square's nearest edge, minimap units, and the overhang let under the border)
     local room = math.min(x - square:GetLeft() * q, square:GetRight() * q - x, y - square:GetBottom() * q, square:GetTop() * q - y)
@@ -432,24 +445,150 @@ local function Place(map)
     end
     if was ~= zoom then fit.changedAt = now end
     fit.zoom = zoom
-    if mm:GetZoom() ~= zoom then mm:SetZoom(zoom) end
+    -- A new zoom step of the minimap's own: the game lays its marks out for it about half a second later, so they
+    -- jumped away and came back (the user, 2026-11-28: "when i zoom our or in, the minimaps blip jumps away, and lands
+    -- back in its place half a second later"; the walk: zoom 3 to 2 at 2.75 s, the side grown with it). Its marks are
+    -- out of sight till then and fade back in where they belong.
+    if mm:GetZoom() ~= zoom then
+        mm:SetZoom(zoom)
+        fit.settleAt = now
+    end
     ns.dockOwnMove = true   -- (Dock.lua notes who else moves the minimap: not us, every frame)
     mm:SetSize(side, side)
-    mm:ClearAllPoints()
-    mm:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+    -- Pinned to the map's own picture, not to the screen (the user, 2026-11-26: the quest marks "jittering when i
+    -- move", followed or not): placed on the screen from here, it stood where the picture had been when this ran,
+    -- and the picture glides in its own update, before or after this one. Pinned, it moves with the picture in the
+    -- same frame. Not a protected minimap (another addon's secure button on it): anchored to the map it would make
+    -- the map's picture protected too, so that one is placed on the screen as before.
+    local pinned = not (mm.IsProtected and mm:IsProtected())
+    -- On whole screen pixels: /dockwalk of 28 Nov had the minimap exactly where asked (within a hundredth of a pixel)
+    -- and its size, zoom and the map's scale still, yet the user saw the quest marks "still jiggle and shimmer when i
+    -- move, worse after a zoom before a recenter". Walking, the minimap slid about a twentieth of a pixel a frame, and
+    -- the game draws the frame and the marks in it each to the pixel on its own, so a mark meant to stand still on the
+    -- map flipped a pixel back and forth. Its middle is put on a whole pixel instead; a mark then stands still and
+    -- is set right by one pixel now and then. (Held, the minimap moves on the screen and the map does not: so worse.)
+    local pp = m * (ns.PhysicalPerUI and ns.PhysicalPerUI() or 1)
+    if pp > 0 then
+        local sx, sy = math.floor(x * pp + 0.5) / pp, math.floor(y * pp + 0.5) / pp
+        rx, ry, x, y = rx + sx - x, ry + sy - y, sx, sy
+    end
+    local p1, p2 = mm:GetPoint(1)
+    if mm:GetNumPoints() ~= 1 or p1 ~= "CENTER" or p2 ~= (pinned and canvas or UIParent) then mm:ClearAllPoints() end
+    if pinned then
+        mm:SetPoint("CENTER", canvas, "BOTTOMLEFT", rx, ry)
+    else
+        mm:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+    end
     ns.dockOwnMove = nil
     fit.ask = fit.ask or {}
     fit.ask[1], fit.ask[2], fit.ask[3] = x, y, side
-    if mm.SetIconScale then mm:SetIconScale(math.max(0.85, math.sqrt(r))) end   -- (0.6 was tiny at mid zoom)
+    fit.ask.pinned, fit.ask.rx, fit.ask.ry = pinned, rx, ry
+    -- The marks at their own size, always: at any other (0.85 zoomed out, since eeeb1792) each was redrawn smaller,
+    -- and sliding by part of a pixel as you walk, its one-pixel black outline came and went from frame to frame (the
+    -- user, 2026-11-26: "At far zoom its like they have a shimmer infront of them ... the black band of pixels that
+    -- outline the "!" can't stay consistent"). 0.6 was tiny at mid zoom, the reason it was set below 1 at all.
+    if mm.SetIconScale and not (mm.GetIconScale and mm:GetIconScale() == 1) then mm:SetIconScale(1) end
     if fit.strikes >= 2 then return Hide("moved by " .. (ns.DockLastMover and ns.DockLastMover() or "another addon")) end
     if Beneath(map) then return Hide("beneath our map") end
     if not mm:IsShown() then mm:Show() end
+    local alpha = 1
+    if fit.settleAt then
+        alpha = math.max(0, math.min(1, (now - fit.settleAt - SETTLE) / SETTLE_IN))
+        if alpha >= 1 then fit.settleAt = nil end
+    end
+    if math.abs(mm:GetAlpha() - alpha) > 0.001 then mm:SetAlpha(alpha) end
     DrawsYou(true)
+end
+
+-- Off the patch, on the map's face, the minimap lies under the map at the square's size, its blips covered by the
+-- map's picture. Not all of them: with a docked shape (4:3 and the rest) the minimap stays square and a mask cuts its
+-- top and bottom, and the game's quest "?" and "!" don't take the mask. One past the cut stood below the frame (the
+-- user, 2026-11-29, in Darnassus with the map stepped back to Teldrassil: "A minimap blip is showing outside the
+-- frame. They are supposed to hide when stepped back from the zone one is in right?"). Nothing of the minimap is
+-- wanted there, so it's hidden, as the patch hides it when it has no room, and shown again the moment it is: the
+-- patch takes it (Place), the minimap face, the big map (the square is the minimap then), Edit Mode, a square on
+-- the move, undocked. Not a minimap holding a protected button (a queue button another addon left on it): hiding
+-- it would hide the button; it stays covered as before.
+local covered = false     -- the minimap hidden by us, under the map's face
+local guardAt, guarded = -1, false
+local function HoldsProtected()
+    local now = GetTime()
+    if now - guardAt < 1 then return guarded end   -- (looked at once a second: GetChildren builds a table)
+    guardAt, guarded = now, false
+    for _, c in ipairs({ Minimap:GetChildren() }) do
+        if c.IsProtected and c:IsProtected() and c:IsShown() then
+            guarded = true
+            break
+        end
+    end
+    return guarded
+end
+local function CoverWanted(map)
+    if held or under or not (ns.db.dock.on and ns.Docked and ns.Docked()) then return false end
+    if not (map and map:IsVisible()) or ns.db.dock.big or ns.DockMinimapFace() then return false end
+    if ns.DockSquareMoving and ns.DockSquareMoving() then return false end
+    if EditModeManagerFrame and EditModeManagerFrame:IsShown() then return false end
+    return not HoldsProtected()
+end
+local function Cover(on)
+    if Locked(Minimap) then return end   -- (a protected minimap in a fight: after it)
+    if on then
+        if Minimap:IsShown() then Minimap:Hide() end
+        covered = true
+    elseif covered then
+        covered = false
+        -- (the patch shows it itself, or keeps it hidden with no room round you)
+        if not held and not Minimap:IsShown() then Minimap:Show() end
+    end
+end
+function ns.DockMinimapCovered() return covered end
+
+-- /dockwalk (the test bench, Something's wrong): five seconds of the patch against the map, a line a frame,
+-- read at the frame's start, so as the last frame was drawn: time, you on the map (C_Map), you in the world
+-- (UnitPosition), the map's corner and the minimap's middle on the screen (pixels), and where it was asked to be
+-- from that corner. Kept in WaymarkDB.dockWalk for Claude after a /reload. A dev copy's only; costs nothing unless asked.
+local walk
+local function Walked(map)
+    local t = GetTime() - walk.start
+    if t > 5 then
+        walk = nil
+        print("|cffc79a52Waymark|r: the docked walk is recorded. /reload, then tell Claude.")
+        return
+    end
+    local sc = map and map.ScrollContainer
+    local canvas = sc and sc.Child
+    local pos = map and PlayerPos(map)
+    local wy, wx = UnitPosition("player")
+    local px = ns.PhysicalPerUI and ns.PhysicalPerUI() or 1
+    local cl, cb = canvas and canvas:GetLeft(), canvas and canvas:GetBottom()
+    local cs = canvas and canvas:GetEffectiveScale() or 1
+    local mx, my = Minimap:GetCenter()
+    local ms = Minimap:GetEffectiveScale()
+    local a = fit.ask
+    -- (and the minimap's side in pixels, its zoom and the map's scale: a side changing from frame to frame redraws
+    -- every mark; the user, 28 Nov, the marks "still jiggle and shimmer when i move, worse after a zoom before a recenter")
+    walk.rows[#walk.rows + 1] = ("%.4f map %.6f %.6f world %.2f %.2f corner %.2f %.2f mini %.2f %.2f asked %.2f %.2f %s scroll %.6f %.6f %s side %.3f zoom %d scale %.5f"):format(
+        t, pos and pos.x or -1, pos and pos.y or -1, wx or 0, wy or 0,
+        (cl or 0) * cs * px, (cb or 0) * cs * px, (mx or 0) * ms * px, (my or 0) * ms * px,
+        a and a.rx and a.rx * ms * px or 0, a and a.ry and a.ry * ms * px or 0, a and a.pinned and "pinned" or "screen",
+        sc and sc.currentScrollX or 0, sc and sc.currentScrollY or 0, held and "held" or tostring(WhyNot(map) or "wanted"),
+        Minimap:GetWidth() * ms * px, Minimap:GetZoom() or -1, sc and sc:GetCanvasScale() or 0)
+end
+SLASH_WAYMARKDOCKWALK1 = "/dockwalk"
+SlashCmdList.WAYMARKDOCKWALK = function()
+    if not (WaymarkDB and ns.DevCommands) then return end   -- (a dev's look only: nothing saved for players)
+    walk = { start = GetTime(), rows = {} }
+    WaymarkDB.dockWalk = walk.rows
+    print("|cffc79a52Waymark|r: recording the docked marks for 5 seconds: walk now.")
 end
 
 local ticker = CreateFrame("Frame")
 ticker:SetScript("OnUpdate", function(_, elapsed)
-    if not ns.db or not (ns.db.dock.on or under or held) then return end
+    if walk then Walked(BattlefieldMapFrame) end
+    if not ns.db or not (ns.db.dock.on or under or held) then
+        if covered then Cover(false) end   -- (undocked: the minimap is the game's again)
+        return
+    end
     local map = BattlefieldMapFrame
     since = since + elapsed
     if since >= RATE then
@@ -483,4 +622,5 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
         end
     end
     if held then Place(map) end
+    Cover(CoverWanted(map))   -- (every frame: the patch let go above shows it at the square's size)
 end)

@@ -391,8 +391,10 @@ ns.PRESET_SETTINGS["creator"] = {
 		drops = false,
 		hush = true,
 		look = "dots",
+		marks = true,
 		quiet = true,
 		shown = true,
+		ways = true,
 	},
 	ink = {
 		alpha = 1,
@@ -442,36 +444,6 @@ ns.PRESET_SETTINGS["creator"] = {
 		shapeGrow = 0.14999999999999999,
 		unlocked = true,
 		width = 364.7411013923201,
-		zoneSizes = {
-			[1414] = {
-				565.61761474609375,
-				413.43246459960938,
-			},
-			[1415] = {
-				828.41084754262874,
-				615.59030483839626,
-			},
-			[1438] = {
-				407.5367431640625,
-				304.80892944335938,
-			},
-			[1439] = {
-				393.66845703125,
-				253.45452880859381,
-			},
-			[1453] = {
-				627.24163818359375,
-				416.38308715820313,
-			},
-			[1457] = {
-				388.3662109375,
-				268.03079223632813,
-			},
-			[2521] = {
-				509.16016655561589,
-				287.31802317148248,
-			},
-		},
 	},
 	mapHour = {
 		on = true,
@@ -829,7 +801,7 @@ ns.PRESET_SETTINGS["creator"] = {
 		goldTitles = true,
 		groupByArea = true,
 		headerArt = true,
-		headerSize = 15,
+		headerSize = 12,
 		hideDoneObjectives = false,
 		hideDungeon = false,
 		hideElite = false,

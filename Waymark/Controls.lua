@@ -28,6 +28,11 @@ function ns.QuillOut() return ns.Quill and ns.Quill() and true or false end
 -- right-click on empty map: out a level (true), the map's menu with the quill out, or
 -- nothing with a modifier held. out: what "out" does here; label: its words in the menu
 function ns.MapRightClick(out, label)
+    -- (a place's name or tick of the Lab's quest marks under the pointer: its menu, whatever is in hand. Lab/ToldStroke.lua)
+    if not IsModifierKeyDown() and ns.ToldBlendPlaceMenu then
+        local ok, took = pcall(ns.ToldBlendPlaceMenu)
+        if ok and took then return end
+    end
     if ns.QuillOut() then
         ns.MapMenu(out, label)
         return
@@ -176,13 +181,25 @@ function ns.Hints(hints, tip)
     end
 end
 
--- Shift down or up: the hovered tooltip is built again
+-- the hint lines as words, for a tooltip of our own (the glass tip, OneLog.lua's ns.GlassTip): "Click: what it
+-- does", each entry with words; the caller says them only while Shift is held, as above
+function ns.HintLines(hints)
+    local out = {}
+    for i = 1, table.maxn(hints or {}) do
+        local h = hints[i]
+        if h and h[2] then out[#out + 1] = h[1] .. ": " .. h[2] end
+    end
+    return out
+end
+
+-- Shift down or up: the hovered tooltip is built again (the game's, or our glass one up for the same owner)
 local shiftEvents = CreateFrame("Frame")
 shiftEvents:RegisterEvent("MODIFIER_STATE_CHANGED")
 shiftEvents:SetScript("OnEvent", function(_, _, key)
     if not (key == "LSHIFT" or key == "RSHIFT") then return end
     local owner = shiftOwner
-    if not (owner and GameTooltip:IsShown() and TipOwner(GameTooltip) == owner and owner:IsVisible() and owner:IsMouseOver()) then return end
+    local up = owner and ((GameTooltip:IsShown() and TipOwner(GameTooltip) == owner) or (ns.GlassTipHost and ns.GlassTipHost() == owner))
+    if not (up and owner:IsVisible() and owner:IsMouseOver()) then return end
     local fn = shiftFn or (owner.GetScript and owner:GetScript("OnEnter")) or owner.OnMouseEnter or owner.OnEnter
     if fn then pcall(fn, owner) end
 end)

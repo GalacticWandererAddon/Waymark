@@ -3504,6 +3504,7 @@ ns.DungeonBossQuests = {
     },
     [36] = { -- Deadmines
         ["Edwin VanCleef"] = "Drops Head of VanCleef: The Defias Brotherhood",
+        ["Sneed"] = "Drops Gnoam Sprecklesprocket: Underground Assault",
     },
     [43] = { -- Wailing Caverns
         ["Lady Anacondra"] = "Drops Gem of Anacondra: Leaders of the Fang",

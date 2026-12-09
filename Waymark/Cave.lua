@@ -841,7 +841,8 @@ local questStats = "not drawn yet"  -- (/waymark cave)
 local QUEST_PIN, QUEST_REACH = 16, 10  -- px on screen: a pin's size, the hover's reach
 
 local function QuestLeave()
-    if questOver and GameTooltip:IsOwned(questTip) and ns.QuestTooltipLeave then ns.QuestTooltipLeave() end
+    -- (the game's tooltip, or the glass one with One log on, Pin.lua)
+    if questOver and (GameTooltip:IsOwned(questTip) or (ns.GlassTipHost and ns.GlassTipHost() == questTip)) and ns.QuestTooltipLeave then ns.QuestTooltipLeave() end
     questOver = nil
 end
 
@@ -850,7 +851,12 @@ local function QuestHover(_, elapsed)
     if questHolder.wait > 0 then return end
     questHolder.wait = 0.05
     if not view:IsMouseOver() then return QuestLeave() end
-    if GameTooltip:IsShown() and not GameTooltip:IsOwned(questTip) then questOver = nil return end
+    if GameTooltip:IsShown() and not GameTooltip:IsOwned(questTip) then
+        -- (a cave button's tooltip: the pin's glass goes, which nothing else would take down)
+        if ns.GlassTipHide then ns.GlassTipHide(questTip) end
+        questOver = nil
+        return
+    end
     local cx, cy = GetCursorPosition()
     local best, bd
     for _, p in ipairs(questPins) do
@@ -951,6 +957,7 @@ function ns.CaveViewPress(down, button)
 end
 
 local function Leave(map)
+    if ns.Play and state.kind then ns.Play("cave", nil) end   -- (the Lab's play record; no build has it)
     pan, drag = nil, nil  -- the next cave starts on you
     DropPins()
     HideQuestPins()
@@ -1027,6 +1034,7 @@ local function Update(map)
     if kind ~= state.kind or id ~= state.id then
         if state.kind then Leave(map) end
         state.kind, state.id = kind, id
+        if ns.Play then ns.Play("cave", kind, id) end   -- (the Lab's play record)
         if kind == "blizzard" then
             switchedFrom = map:GetMapID()
         else

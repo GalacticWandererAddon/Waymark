@@ -21,7 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Data/OpenMap*.lua come from OpenMap under its own MIT licence: see LICENSES/OpenMap-LICENSE.txt.
-Data/ForeverATT.lua (Forever builds) comes from AllTheThings under its MIT licence: see LICENSES/AllTheThings-LICENSE.txt.
+Data/ForeverATT.lua, Data/ForeverGivers.lua, Data/ForeverObjectives.lua, Data/ForeverAgreed.lua and Data/ForeverBreadcrumbs.lua (Forever builds) come from AllTheThings under its MIT licence: see LICENSES/AllTheThings-LICENSE.txt.
+Data/ForeverWowhead.lua, Data/ForeverWowheadPages.lua and Data/ForeverWowheadWords.lua (Forever builds) hold quest facts (sides, classes, rewards, givers, turn-ins, spots, words) read from Wowhead's Forever pages (wowhead.com/forever).
 Libs/LibDeflate is LibDeflate by Haoqian He, zlib licence: see LICENSES/LibDeflate-zlib.txt.
 Libs/LibStub is in the public domain.
 Media/Fonts are under their own licences (SIL OFL 1.1 or Apache 2.0): see LICENSES/.

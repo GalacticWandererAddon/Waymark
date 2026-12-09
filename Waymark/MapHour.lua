@@ -44,7 +44,7 @@ local function Tint(hour)
     return 1, 1, 1, 0
 end
 
--- the hour's tint by itself (r, g, b, how dark), for a map this file does not tint: the Lab's night on a continent
+-- the hour's tint by itself (r, g, b, how dark), for a map this file does not tint: the night (Night.lua) on a continent
 function ns.MapHourTint(hour) return Tint((hour or ns.MapHourNow()) % 24) end
 
 -- Where the light stands at an hour (nil: now), for everything that shows a sun or is lit by one (the
@@ -73,7 +73,11 @@ local function Paint(map, r, g, b)
                     own[t] = c
                 end
                 c[5], c[6], c[7] = c[1] * r, c[2] * g, c[3] * b
-                t:SetVertexColor(c[5], c[6], c[7], c[4])
+                -- (the tint's 4th value is the texture's own alpha, the same as SetAlpha: given as it is NOW, never as
+                -- it was when first seen. Given as first seen, every second it put back an old strength on textures
+                -- their owner fades or lays again: the pencil's ground over unseen land flickered at each new look,
+                -- the user's traces, 5 Dec, "shorter more flicker")
+                t:SetVertexColor(c[5], c[6], c[7], ca)
             end
         end
     end)
@@ -88,7 +92,8 @@ local function Clear(map)
 end
 
 local function Lamp(map, dark)
-    -- (the Lab's night, slice 4: your lamp lights the land round you, and this flat one rests. Nothing without the Lab)
+    -- (the night, Night.lua: your lamp lights the land round you, and this flat one rests. Nothing while the night
+    -- is off or absent, as on Era)
     if ns.LabLampOn and ns.LabLampOn() then
         if lampHost then lampHost:Hide() end
         return
@@ -119,7 +124,7 @@ end
 local function Update(map)
     if not Cfg().on or ns.Perf("effects") or (ns.MapOnContinent and ns.MapOnContinent()) or not map:IsShown() then return Clear(map) end
     local r, g, b, dark = Tint(ns.MapHourNow())
-    -- (the Lab's night, slice 3: each zone in its own sky. Nothing unless the Lab is loaded and its switch is on)
+    -- (the night, Night.lua: each zone in its own sky. Nothing while the night is off or absent, as on Era)
     if ns.LabSkyTint then r, g, b = ns.LabSkyTint(map:GetMapID(), ns.MapHourNow(), r, g, b) end
     if r == 1 and g == 1 and b == 1 then return Clear(map) end
     Paint(map, r, g, b)
@@ -149,6 +154,8 @@ function ns.SetupMapHour(map)
     end)
     map:HookScript("OnShow", ns.UpdateMapHour)
     if map.OnMapChanged then
-        hooksecurefunc(map, "OnMapChanged", function() C_Timer.After(0, ns.UpdateMapHour) end)
+        -- (a closure, never ns.UpdateMapHour itself: a hooksecurefunc on it makes it a function C_Timer.After
+        -- refuses, "Usage: C_Timer.After(seconds, callback)", each time the map changed; the user's check, 28 Nov)
+        hooksecurefunc(map, "OnMapChanged", function() C_Timer.After(0, function() ns.UpdateMapHour() end) end)
     end
 end
